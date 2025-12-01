@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<article class="detail-card">
+    <header>
+        <h2>{{ outfit.name }}</h2>
+        {% if outfit.occasion %}
+            <span class="chip">{{ outfit.occasion }}</span>
+        {% endif %}
+    </header>
+    <dl>
+        <dt>Designer</dt>
+        <dd><a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a></dd>
+        <dt>Notes</dt>
+        <dd>{{ outfit.notes or "n/a" }}</dd>
+        <dt>Clothing Items</dt>
+        <dd>
+            {% if outfit.items %}
+                <ul>
+                {% for item in outfit.items %}
+                    <li><a href="/clothes/{{ item.clothing_id }}">{{ item.clothing.name }}</a> ({{ item.clothing.category.value }})</li>
+                {% endfor %}
+                </ul>
+            {% else %}
+                No items in this outfit yet.
+            {% endif %}
+        </dd>
+    </dl>
+    <section class="detail-actions">
+        <a class="button" href="/outfits/{{ outfit.id }}/edit">Edit</a>
+        <form method="post" action="/outfits/{{ outfit.id }}/delete" onsubmit="return confirm('Delete this outfit?');">
+            <button class="button danger" type="submit">Delete</button>
+        </form>
+    </section>
+    <a href="/outfits">&larr; Back to outfits</a>
+</article>
+{% endblock %}
+

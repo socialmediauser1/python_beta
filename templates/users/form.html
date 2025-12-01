@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="form-card">
+    <h2>{{ page_title }}</h2>
+    <form method="post" action="{{ action }}">
+        <label>
+            Username
+            <input type="text" name="username" value="{{ form_values.get('username', '') }}" required>
+            {% if errors.get('username') %}<small class="error">{{ errors.get('username') }}</small>{% endif %}
+        </label>
+        <label>
+            Password
+            <input type="password" name="password" required>
+            <small>Minimum 6 characters</small>
+            {% if errors.get('password') %}<small class="error">{{ errors.get('password') }}</small>{% endif %}
+        </label>
+        <div class="form-actions">
+            <button class="button primary" type="submit">Save</button>
+            <a class="button" href="/users">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
+

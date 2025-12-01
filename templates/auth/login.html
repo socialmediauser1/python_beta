@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="form-card">
+    <h2>Login</h2>
+    {% if errors.get('general') %}
+        <div class="error-message">{{ errors.get('general') }}</div>
+    {% endif %}
+    <form method="post" action="/login">
+        <label>
+            Username
+            <input type="text" name="username" value="{{ form_values.get('username', '') }}" required>
+            {% if errors.get('username') %}<small class="error">{{ errors.get('username') }}</small>{% endif %}
+        </label>
+        <label>
+            Password
+            <input type="password" name="password" required>
+            {% if errors.get('password') %}<small class="error">{{ errors.get('password') }}</small>{% endif %}
+        </label>
+        <div class="form-actions">
+            <button class="button primary" type="submit">Login</button>
+            <a class="button" href="/signup">Sign Up</a>
+        </div>
+    </form>
+    <p style="margin-top: 1rem; text-align: center;">
+        Don't have an account? <a href="/signup">Sign up here</a>
+    </p>
+</section>
+{% endblock %}
+

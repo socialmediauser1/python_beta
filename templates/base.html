@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ page_title or "Costume Constructor" }}</title>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="site-header">
+    <h1>Costume Constructor</h1>
+    <nav>
+        <a href="/">Home</a>
+        <a href="/clothes">Catalog</a>
+        <a href="/outfits">Outfits</a>
+        {% if request.state.is_admin %}
+            <a href="/users">Users</a>
+        {% endif %}
+        {% if request.cookies.get('user_id') %}
+            <form method="post" action="/logout" style="display: inline; margin-left: 1rem;">
+                <button type="submit" style="background: none; border: none; color: inherit; text-decoration: underline; cursor: pointer; font-size: inherit; font-family: inherit;">Logout</button>
+            </form>
+        {% else %}
+            <a href="/login">Login</a>
+        {% endif %}
+    </nav>
+</header>
+<main>
+    {% block content %}{% endblock %}
+</main>
+<footer>
+    <small>Beta version of the outfit builder.</small>
+</footer>
+</body>
+</html>

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+    <div class="section-heading">
+        <h2>Outfits</h2>
+        <a class="button primary" href="/outfits/new">Create Outfit</a>
+    </div>
+    {% if outfits %}
+        <div class="grid">
+        {% for outfit in outfits %}
+            <article class="card">
+                <header>
+                    <h3><a href="/outfits/{{ outfit.id }}">{{ outfit.name }}</a></h3>
+                    {% if outfit.occasion %}
+                        <span class="chip">{{ outfit.occasion }}</span>
+                    {% endif %}
+                </header>
+                <p><strong>Designer:</strong> <a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a></p>
+                <p>{{ outfit.notes or "No notes yet." }}</p>
+                <dl>
+                    <dt>Items</dt>
+                    <dd>{{ outfit.items|length }} clothing item(s)</dd>
+                </dl>
+            </article>
+        {% endfor %}
+        </div>
+    {% else %}
+        <p>No outfits created yet. <a href="/outfits/new">Create the first one</a>.</p>
+    {% endif %}
+</section>
+{% endblock %}
+

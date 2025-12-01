@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block content %}
+<article class="detail-card">
+    <header>
+        <h2>{{ user.username }}</h2>
+        <span class="chip">{{ user.role.value }}</span>
+    </header>
+    <dl>
+        <dt>Username</dt>
+        <dd>{{ user.username }}</dd>
+        <dt>Role</dt>
+        <dd>{{ user.role.value }}</dd>
+        <dt>Outfits</dt>
+        <dd>
+            {% if user.outfits %}
+                <ul>
+                {% for outfit in user.outfits %}
+                    <li><a href="/outfits/{{ outfit.id }}">{{ outfit.name }}</a></li>
+                {% endfor %}
+                </ul>
+            {% else %}
+                No outfits created yet.
+            {% endif %}
+        </dd>
+    </dl>
+    <section class="detail-actions">
+        <a class="button" href="/users/{{ user.id }}/edit">Edit</a>
+        <form method="post" action="/users/{{ user.id }}/delete" onsubmit="return confirm('Delete this user?');">
+            <button class="button danger" type="submit">Delete</button>
+        </form>
+    </section>
+    <a href="/users">&larr; Back to users</a>
+</article>
+{% endblock %}
+

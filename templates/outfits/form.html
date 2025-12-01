@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="form-card">
+    <h2>{{ page_title }}</h2>
+    <form method="post" action="{{ action }}">
+        <label>
+            Name
+            <input type="text" name="name" value="{{ form_values.get('name', '') }}" required>
+            {% if errors.get('name') %}<small class="error">{{ errors.get('name') }}</small>{% endif %}
+        </label>
+        {% if is_admin and users %}
+        <label>
+            Designer (User)
+            <select name="user_id" required>
+                <option value="">Select a user</option>
+                {% for user in users %}
+                    <option value="{{ user.id }}" {% if form_values.get('user_id') == user.id|string %}selected{% endif %}>{{ user.username }}</option>
+                {% endfor %}
+            </select>
+            {% if errors.get('user_id') %}<small class="error">{{ errors.get('user_id') }}</small>{% endif %}
+        </label>
+        {% endif %}
+        <label>
+            Occasion
+            <input type="text" name="occasion" value="{{ form_values.get('occasion', '') }}">
+            {% if errors.get('occasion') %}<small class="error">{{ errors.get('occasion') }}</small>{% endif %}
+        </label>
+        <label>
+            Notes
+            <textarea name="notes" rows="4">{{ form_values.get('notes', '') }}</textarea>
+            {% if errors.get('notes') %}<small class="error">{{ errors.get('notes') }}</small>{% endif %}
+        </label>
+        <label>
+            Clothing Items
+            <div style="max-height: 200px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; border-radius: 4px;">
+                {% set selected_ids = form_values.get('clothing_ids', []) %}
+                {% for clothing in clothes %}
+                    <label style="display: block; margin: 5px 0;">
+                        <input type="checkbox" name="clothing_ids" value="{{ clothing.id }}" 
+                               {% if clothing.id in selected_ids %}checked{% endif %}>
+                        {{ clothing.name }} ({{ clothing.category.value }})
+                    </label>
+                {% endfor %}
+            </div>
+            {% if not clothes %}
+                <p><small>No clothing items available in the catalog.</small></p>
+            {% endif %}
+        </label>
+        <div class="form-actions">
+            <button class="button primary" type="submit">Save</button>
+            <a class="button" href="/outfits">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
+

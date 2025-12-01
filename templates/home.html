@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero">
+    <h2>Design outfits before they exist.</h2>
+    <p>Browse the clothing catalog and combine items into outfits you can share.</p>
+    <div class="hero-actions">
+        <a class="button primary" href="/clothes">Browse Clothing Catalog</a>
+        <a class="button" href="/outfits">View My Outfits</a>
+    </div>
+</section>
+<section>
+    <h2>Quick Actions</h2>
+    <div class="grid">
+        <article class="card">
+            <h3>Clothing Catalog</h3>
+            <p>Browse available clothing items</p>
+            <div class="card-actions">
+                <a class="button primary" href="/clothes">View Catalog</a>
+            </div>
+        </article>
+        <article class="card">
+            <h3>My Outfits</h3>
+            <p>Create and manage your outfits</p>
+            <div class="card-actions">
+                <a class="button" href="/outfits">View All</a>
+                <a class="button primary" href="/outfits/new">Create Outfit</a>
+            </div>
+        </article>
+        {% if request.state.is_admin %}
+        <article class="card">
+            <h3>Admin Panel</h3>
+            <p>Manage clothing catalog and users</p>
+            <div class="card-actions">
+                <a class="button" href="/clothes/new">Add Clothing</a>
+                <a class="button" href="/users">Manage Users</a>
+            </div>
+        </article>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+    <div class="section-heading">
+        <h2>Users</h2>
+        <a class="button primary" href="/users/new">Add User</a>
+    </div>
+    {% if users %}
+        <div class="grid">
+        {% for user in users %}
+            <article class="card">
+                <header>
+                    <h3><a href="/users/{{ user.id }}">{{ user.username }}</a></h3>
+                    <span class="chip">{{ user.role.value }}</span>
+                </header>
+                <p><strong>Username:</strong> {{ user.username }}</p>
+                <dl>
+                    <dt>Outfits</dt>
+                    <dd>{{ user.outfits|length }} outfit(s)</dd>
+                </dl>
+            </article>
+        {% endfor %}
+        </div>
+    {% else %}
+        <p>No users registered yet. <a href="/users/new">Create the first one</a>.</p>
+    {% endif %}
+</section>
+{% endblock %}
+

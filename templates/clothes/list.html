@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+    <div class="section-heading">
+        <h2>Clothing Catalog</h2>
+        {% if request.state.is_admin %}
+            <a class="button primary" href="/clothes/new">Add Item</a>
+        {% endif %}
+    </div>
+    {% if clothes %}
+        <div class="grid">
+        {% for item in clothes %}
+            <article class="card">
+                <header>
+                    <h3><a href="/clothes/{{ item.id }}">{{ item.name }}</a></h3>
+                    <span class="chip">{{ item.category.value }}</span>
+                </header>
+                <p>{{ item.description or "No description yet." }}</p>
+                <dl>
+                    <dt>Color</dt>
+                    <dd>{{ item.color or "n/a" }}</dd>
+                    <dt>Size</dt>
+                    <dd>{{ item.size or "n/a" }}</dd>
+                </dl>
+            </article>
+        {% endfor %}
+        </div>
+    {% else %}
+        <p>No clothing items in the catalog yet.</p>
+    {% endif %}
+</section>
+{% endblock %}
