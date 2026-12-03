@@ -1,6 +1,5 @@
 import logging
 from contextlib import asynccontextmanager
-from typing import Optional
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -94,7 +93,7 @@ async def general_exception_handler(request: Request, exc: Exception):
 
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+def home(request: Request, user: models.User | None = Depends(get_optional_user)):
     if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     return templates.TemplateResponse(request, "home.html", {"page_title": "Home"})

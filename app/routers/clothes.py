@@ -63,7 +63,11 @@ def create_clothing(
         payload = ClothingCreate(**cleaned)
     except ValidationError as exc:
         return _form(
-            request, "Add Item", "/clothes/new", values_for_display(cleaned), error_messages(exc),
+            request,
+            "Add Item",
+            "/clothes/new",
+            values_for_display(cleaned),
+            error_messages(exc),
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     item = crud.create_clothing(session, payload)
@@ -109,8 +113,12 @@ def update_clothing(
         payload = ClothingCreate(**cleaned)
     except ValidationError as exc:
         return _form(
-            request, f"Edit {item.name}", f"/clothes/{item.id}/edit", values_for_display(cleaned),
-            error_messages(exc), status.HTTP_422_UNPROCESSABLE_CONTENT,
+            request,
+            f"Edit {item.name}",
+            f"/clothes/{item.id}/edit",
+            values_for_display(cleaned),
+            error_messages(exc),
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     crud.update_clothing(session, item, payload)
     return RedirectResponse(url=f"/clothes/{item.id}", status_code=status.HTTP_303_SEE_OTHER)

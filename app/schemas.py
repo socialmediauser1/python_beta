@@ -1,4 +1,4 @@
-from typing import Annotated, List, Optional
+from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, StringConstraints, field_validator
 
@@ -32,14 +32,14 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max
 class ClothingCreate(BaseModel):
     name: Name
     category: ClothingCategory
-    color: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]] = None
-    size: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]] = None
-    description: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)]] = None
-    image_url: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]] = None
+    color: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] | None = None
+    size: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None = None
+    image_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
     @field_validator("image_url")
     @classmethod
-    def validate_image_url(cls, v: Optional[str]) -> Optional[str]:
+    def validate_image_url(cls, v: str | None) -> str | None:
         if not v:
             return None
         if not v.lower().startswith(("http://", "https://")):
@@ -49,14 +49,14 @@ class ClothingCreate(BaseModel):
 
 class OutfitCreate(BaseModel):
     name: Name
-    occasion: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]] = None
-    notes: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)]] = None
+    occasion: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None = None
     user_id: DbId
-    clothing_ids: List[DbId] = Field(default_factory=list, max_length=100)
+    clothing_ids: list[DbId] = Field(default_factory=list, max_length=100)
 
     @field_validator("clothing_ids")
     @classmethod
-    def dedupe_clothing_ids(cls, v: List[int]) -> List[int]:
+    def dedupe_clothing_ids(cls, v: list[int]) -> list[int]:
         return list(dict.fromkeys(v))
 
 
@@ -68,7 +68,7 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     username: Username
-    password: Optional[Password] = None  # empty = keep the current password
+    password: Password | None = None  # empty = keep the current password
     role: UserRole
 
 

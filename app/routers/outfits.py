@@ -92,7 +92,13 @@ def create_outfit(
     payload, errors = _parse(cleaned, user, session)
     if errors:
         return _form(
-            request, session, user, "Create Outfit", "/outfits/new", values_for_display(cleaned), errors,
+            request,
+            session,
+            user,
+            "Create Outfit",
+            "/outfits/new",
+            values_for_display(cleaned),
+            errors,
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     outfit = crud.create_outfit(session, payload)
@@ -152,8 +158,14 @@ def update_outfit(
     payload, errors = _parse(cleaned, user, session)
     if errors:
         return _form(
-            request, session, user, f"Edit {outfit.name}", f"/outfits/{outfit.id}/edit",
-            values_for_display(cleaned), errors, status.HTTP_422_UNPROCESSABLE_CONTENT,
+            request,
+            session,
+            user,
+            f"Edit {outfit.name}",
+            f"/outfits/{outfit.id}/edit",
+            values_for_display(cleaned),
+            errors,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     crud.update_outfit(session, outfit, payload)
     return RedirectResponse(url=f"/outfits/{outfit.id}", status_code=status.HTTP_303_SEE_OTHER)

@@ -1,5 +1,3 @@
-from typing import Optional
-
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
@@ -7,8 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.datastructures import FormData
 
-from .. import crud, models
-from .. import ratelimit
+from .. import crud, models, ratelimit
 from ..auth import authenticate_user, get_password_hash, log_in, log_out
 from ..config import settings
 from ..database import get_session
@@ -34,7 +31,7 @@ def _render(request: Request, name: str, title: str, form_values=None, errors=No
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+def login_form(request: Request, user: models.User | None = Depends(get_optional_user)):
     if user is not None:
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     return _render(request, "auth/login.html", "Login")
@@ -47,7 +44,11 @@ def login(request: Request, form: FormData = Depends(checked_form), session: Ses
         payload = UserLogin(**cleaned)
     except ValidationError as exc:
         return _render(
-            request, "auth/login.html", "Login", values_for_display(cleaned), error_messages(exc),
+            request,
+            "auth/login.html",
+            "Login",
+            values_for_display(cleaned),
+            error_messages(exc),
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
@@ -59,15 +60,23 @@ def login(request: Request, form: FormData = Depends(checked_form), session: Ses
     )
     if not allowed:
         return _render(
-            request, "auth/login.html", "Login", values_for_display(cleaned), {"general": TOO_MANY},
+            request,
+            "auth/login.html",
+            "Login",
+            values_for_display(cleaned),
+            {"general": TOO_MANY},
             status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
     user = authenticate_user(session, payload.username, payload.password)
     if user is None:
         return _render(
-            request, "auth/login.html", "Login", values_for_display(cleaned),
-            {"general": "Invalid username or password."}, status.HTTP_401_UNAUTHORIZED,
+            request,
+            "auth/login.html",
+            "Login",
+            values_for_display(cleaned),
+            {"general": "Invalid username or password."},
+            status.HTTP_401_UNAUTHORIZED,
         )
 
     ratelimit.reset(session, ratelimit.LOGIN_PER_ACCOUNT, address, payload.username)
@@ -76,7 +85,7 @@ def login(request: Request, form: FormData = Depends(checked_form), session: Ses
 
 
 @router.get("/signup", response_class=HTMLResponse)
-def signup_form(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+def signup_form(request: Request, user: models.User | None = Depends(get_optional_user)):
     if user is not None:
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     return _render(request, "auth/signup.html", "Sign Up")
@@ -90,26 +99,42 @@ def signup(request: Request, form: FormData = Depends(checked_form), session: Se
         payload = UserCreate(**cleaned, role=UserRole.DESIGNER)
     except ValidationError as exc:
         return _render(
-            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), error_messages(exc),
+            request,
+            "auth/signup.html",
+            "Sign Up",
+            values_for_display(cleaned),
+            error_messages(exc),
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
     if not ratelimit.hit(session, ratelimit.SIGNUP_PER_ADDRESS, ratelimit.client_address(request)):
         return _render(
-            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"general": TOO_MANY},
+            request,
+            "auth/signup.html",
+            "Sign Up",
+            values_for_display(cleaned),
+            {"general": TOO_MANY},
             status.HTTP_429_TOO_MANY_REQUESTS,
         )
     # The configured admin name is reserved, even after that account is renamed or deleted.
     if payload.username == settings.admin_username or crud.get_user_by_username(session, payload.username):
         return _render(
-            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            request,
+            "auth/signup.html",
+            "Sign Up",
+            values_for_display(cleaned),
+            {"username": USERNAME_TAKEN},
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     try:
         user = crud.create_user(session, payload, get_password_hash(payload.password))
     except IntegrityError:  # someone took the name between the check and the insert
         return _render(
-            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            request,
+            "auth/signup.html",
+            "Sign Up",
+            values_for_display(cleaned),
+            {"username": USERNAME_TAKEN},
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
@@ -122,7 +147,7 @@ def logout(
     request: Request,
     form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    user: Optional[models.User] = Depends(get_optional_user),
+    user: models.User | None = Depends(get_optional_user),
 ):
     log_out(request, session, user)
     return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)

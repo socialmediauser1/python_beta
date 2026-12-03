@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import List
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, TypeDecorator, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -11,7 +10,7 @@ from .database import Base
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class EnumValueType(TypeDecorator):
@@ -63,7 +62,7 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
-    outfits: Mapped[List["Outfit"]] = relationship(
+    outfits: Mapped[list[Outfit]] = relationship(
         "Outfit", back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
 
@@ -88,7 +87,7 @@ class Clothing(Base):
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
-    outfit_items: Mapped[List["OutfitItem"]] = relationship(
+    outfit_items: Mapped[list[OutfitItem]] = relationship(
         "OutfitItem", back_populates="clothing", cascade="all, delete-orphan", passive_deletes=True
     )
 
@@ -106,7 +105,7 @@ class Outfit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     user: Mapped[User] = relationship("User", back_populates="outfits")
-    items: Mapped[List["OutfitItem"]] = relationship(
+    items: Mapped[list[OutfitItem]] = relationship(
         "OutfitItem", back_populates="outfit", cascade="all, delete-orphan", passive_deletes=True
     )
 

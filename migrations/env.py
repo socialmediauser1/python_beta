@@ -3,6 +3,7 @@
 Run from the command line (`alembic upgrade head`, e.g. as a Kubernetes Job) or from the app
 at startup (app/startup.py passes its own locked connection in config.attributes).
 """
+
 from logging.config import fileConfig
 
 from alembic import context

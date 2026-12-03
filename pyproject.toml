@@ -11,3 +11,10 @@ extend-exclude = ["migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
+# UP042: str+Enum members are stored and compared by value; switching to StrEnum changes str()
+# output that templates and stored data rely on. Not worth a behaviour change.
+ignore = ["UP042"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency markers are meant to be used as argument defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Path", "fastapi.params.Depends"]

@@ -1,5 +1,5 @@
 import hmac
-from typing import Annotated, Optional
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Request, status
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from .schemas import MAX_DB_INT
 IdPath = Annotated[int, Path(ge=1, le=MAX_DB_INT)]
 
 
-def get_optional_user(request: Request, session: Session = Depends(get_session)) -> Optional[models.User]:
+def get_optional_user(request: Request, session: Session = Depends(get_session)) -> models.User | None:
     """The signed-in user, or None. Runs once per request (FastAPI caches it) and is
     attached to request.state so templates can show the right navigation."""
     user = None
@@ -32,7 +32,7 @@ def get_optional_user(request: Request, session: Session = Depends(get_session))
     return user
 
 
-def get_current_user_obj(user: Optional[models.User] = Depends(get_optional_user)) -> models.User:
+def get_current_user_obj(user: models.User | None = Depends(get_optional_user)) -> models.User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     return user

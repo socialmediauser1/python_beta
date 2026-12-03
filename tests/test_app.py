@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # --- outfits: who can see and change what ----------------------------------
 
+
 def test_outfit_detail_requires_login_and_ownership(admin, designer, make_client):
     oid = add_outfit(designer, "Dana's secret look")
     anon = make_client()
@@ -51,8 +52,12 @@ def test_designer_cannot_reassign_outfit(designer, make_client):
     oid = add_outfit(designer)
     other = make_client()
     signup(other, "olga", "olga-pass-1")
-    r = post(designer, f"/outfits/{oid}/edit", {"name": "Party", "user_id": str(user_id("olga"))},
-             token_from=f"/outfits/{oid}/edit")
+    r = post(
+        designer,
+        f"/outfits/{oid}/edit",
+        {"name": "Party", "user_id": str(user_id("olga"))},
+        token_from=f"/outfits/{oid}/edit",
+    )
     assert r.status_code == 303
     with SessionLocal() as s:
         assert s.get(models.Outfit, oid).user_id == user_id("dana")
@@ -99,8 +104,12 @@ def test_outfit_items_unique_constraint(admin, designer):
 def test_editing_outfit_items_keeps_order_and_drops_unknown(admin, designer):
     a, b = add_clothing(admin, "A hat"), add_clothing(admin, "B shoes", "shoes")
     oid = add_outfit(designer, clothing_ids=[a])
-    r = post(designer, f"/outfits/{oid}/edit", {"name": "Party", "clothing_ids": [str(b), str(a), "777"]},
-             token_from=f"/outfits/{oid}/edit")
+    r = post(
+        designer,
+        f"/outfits/{oid}/edit",
+        {"name": "Party", "clothing_ids": [str(b), str(a), "777"]},
+        token_from=f"/outfits/{oid}/edit",
+    )
     assert r.status_code == 303
     with SessionLocal() as s:
         ids = sorted(i.clothing_id for i in s.get(models.Outfit, oid).items)
@@ -120,11 +129,15 @@ def test_deleting_clothing_or_user_cascades(admin, designer):
 
 # --- users ------------------------------------------------------------------
 
+
 def test_admin_duplicate_username_is_a_form_error(admin, designer):
-    r = post(admin, "/users/new", {"username": "dana", "password": "pass-123", "role": "designer"},
-             token_from="/users/new")
+    r = post(
+        admin, "/users/new", {"username": "dana", "password": "pass-123", "role": "designer"}, token_from="/users/new"
+    )
     assert r.status_code == 422 and "already taken" in r.text
-    post(admin, "/users/new", {"username": "bob", "password": "bob-pass-1", "role": "designer"}, token_from="/users/new")
+    post(
+        admin, "/users/new", {"username": "bob", "password": "bob-pass-1", "role": "designer"}, token_from="/users/new"
+    )
     uid = user_id("bob")
     r = post(admin, f"/users/{uid}/edit", {"username": "DANA", "role": "designer"}, token_from=f"/users/{uid}/edit")
     assert r.status_code == 422 and "already taken" in r.text
@@ -132,8 +145,12 @@ def test_admin_duplicate_username_is_a_form_error(admin, designer):
 
 def test_edit_user_without_password_keeps_it_and_changes_role(admin, designer, make_client):
     uid = user_id("dana")
-    r = post(admin, f"/users/{uid}/edit", {"username": "dana", "password": "", "role": "admin"},
-             token_from=f"/users/{uid}/edit")
+    r = post(
+        admin,
+        f"/users/{uid}/edit",
+        {"username": "dana", "password": "", "role": "admin"},
+        token_from=f"/users/{uid}/edit",
+    )
     assert r.status_code == 303
     c = make_client()
     from .conftest import login
@@ -152,8 +169,12 @@ def test_last_admin_cannot_be_deleted_or_demoted(admin):
 
 def test_admin_changing_own_password_stays_logged_in(admin):
     uid = user_id("admin")
-    r = post(admin, f"/users/{uid}/edit", {"username": "admin", "password": "brand-new-1", "role": "admin"},
-             token_from=f"/users/{uid}/edit")
+    r = post(
+        admin,
+        f"/users/{uid}/edit",
+        {"username": "admin", "password": "brand-new-1", "role": "admin"},
+        token_from=f"/users/{uid}/edit",
+    )
     assert r.status_code == 303
     assert admin.get("/users").status_code == 200
 
@@ -165,8 +186,10 @@ def test_non_admin_gets_clear_403(designer):
 
 # --- input edge cases ------------------------------------------------------
 
-@pytest.mark.parametrize("path", ["/clothes/99999999999999999999", "/clothes/0", "/clothes/-1", "/outfits/2147483648",
-                                  "/users/abc"])
+
+@pytest.mark.parametrize(
+    "path", ["/clothes/99999999999999999999", "/clothes/0", "/clothes/-1", "/outfits/2147483648", "/users/abc"]
+)
 def test_out_of_range_ids_are_404(admin, path):
     assert admin.get(path).status_code == 404
 
@@ -179,8 +202,12 @@ def test_garbage_session_cookie_does_not_break_login_page(client):
 
 
 def test_clothing_validation_messages(admin):
-    r = post(admin, "/clothes/new", {"name": "x", "category": "capes", "image_url": "javascript:alert(1)"},
-             token_from="/clothes/new")
+    r = post(
+        admin,
+        "/clothes/new",
+        {"name": "x", "category": "capes", "image_url": "javascript:alert(1)"},
+        token_from="/clothes/new",
+    )
     assert r.status_code == 422
     assert "Must be at least 2 characters." in r.text
     assert "Please select one of the options." in r.text
@@ -190,7 +217,6 @@ def test_clothing_validation_messages(admin):
 def test_html_is_escaped(admin, designer):
     oid = add_outfit(designer, "<script>alert(1)</script>")
     assert "<script>alert(1)</script>" not in admin.get(f"/outfits/{oid}").text
-
 
 
 def test_guest_role_is_read_only(admin, designer):
@@ -211,6 +237,7 @@ def test_blank_required_field_says_required(admin):
 
 # --- errors -----------------------------------------------------------------
 
+
 def test_500_page_renders_for_signed_in_user_after_database_error(designer, monkeypatch):
     from sqlalchemy import text
 
@@ -226,6 +253,7 @@ def test_500_page_renders_for_signed_in_user_after_database_error(designer, monk
 
 
 # --- operations -------------------------------------------------------------
+
 
 def test_health_endpoints(client):
     assert client.get("/healthz").json() == {"status": "ok"}
@@ -280,11 +308,10 @@ def test_admin_is_seeded_on_a_fresh_database():
 
 
 def test_seed_never_promotes_an_existing_account(make_client):
-    from app.startup import seed_admin
-
     from app import crud
     from app.auth import get_password_hash
     from app.schemas import UserCreate
+    from app.startup import seed_admin
 
     wipe()
     # e.g. registered before the operator first set ADMIN_USERNAME=admin
@@ -343,8 +370,9 @@ def test_concurrent_demotion_keeps_an_administrator(admin, make_client):
         pytest.skip("guarded by a PostgreSQL advisory lock; SQLite is for single-process local runs")
     from .conftest import csrf
 
-    post(admin, "/users/new", {"username": "second", "password": "second-pass", "role": "admin"},
-         token_from="/users/new")
+    post(
+        admin, "/users/new", {"username": "second", "password": "second-pass", "role": "admin"}, token_from="/users/new"
+    )
     other = make_client()
     login(other, "second", "second-pass")
     first_id, second_id = user_id("admin"), user_id("second")
@@ -355,7 +383,9 @@ def test_concurrent_demotion_keeps_an_administrator(admin, make_client):
 
     def demote(job):
         c, uid, name, token = job
-        return c.post(f"/users/{uid}/edit", data={"username": name, "role": "designer", "csrf_token": token}).status_code
+        return c.post(
+            f"/users/{uid}/edit", data={"username": name, "role": "designer", "csrf_token": token}
+        ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(demote, jobs))
@@ -400,7 +430,10 @@ def test_sessions_work_across_separate_replica_processes(tmp_path):
         env = dict(os.environ, SECRET_KEY=secret, DATABASE_URL=settings.database_url.render_as_string(False))
         proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "warning"],
-            cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -431,6 +464,7 @@ def test_sessions_work_across_separate_replica_processes(tmp_path):
 
 
 # --- configuration -----------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "raw, driver, database",

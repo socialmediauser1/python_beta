@@ -3,7 +3,7 @@
 import hmac
 import logging
 import secrets
-from typing import Any, Dict, List
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 from pydantic import ValidationError
@@ -53,9 +53,9 @@ async def checked_form(request: Request) -> FormData:
     return form
 
 
-def clean_form(form: FormData, list_fields: tuple[str, ...] = ()) -> Dict[str, Any]:
+def clean_form(form: FormData, list_fields: tuple[str, ...] = ()) -> dict[str, Any]:
     """Strip text fields. Blank fields are left out, so required ones report "missing"."""
-    cleaned: Dict[str, Any] = {}
+    cleaned: dict[str, Any] = {}
     for field in list_fields:
         cleaned[field] = []
     for key, value in form.multi_items():
@@ -71,9 +71,9 @@ def clean_form(form: FormData, list_fields: tuple[str, ...] = ()) -> Dict[str, A
     return cleaned
 
 
-def int_list(values: List[str]) -> List[str | int]:
+def int_list(values: list[str]) -> list[str | int]:
     """Turn submitted checkbox values into ints where possible (bad ones are left for pydantic to reject)."""
-    out: List[str | int] = []
+    out: list[str | int] = []
     for v in values:
         try:
             out.append(int(v))
@@ -82,12 +82,12 @@ def int_list(values: List[str]) -> List[str | int]:
     return out
 
 
-def values_for_display(cleaned: Dict[str, Any]) -> Dict[str, Any]:
+def values_for_display(cleaned: dict[str, Any]) -> dict[str, Any]:
     return {k: ("" if v is None else v) for k, v in cleaned.items() if k not in RAW_FIELDS}
 
 
-def error_messages(exc: ValidationError) -> Dict[str, str]:
-    errors: Dict[str, str] = {}
+def error_messages(exc: ValidationError) -> dict[str, str]:
+    errors: dict[str, str] = {}
     for error in exc.errors():
         field = str(error["loc"][0]) if error["loc"] else "general"
         if field in errors:

@@ -1,20 +1,18 @@
-from typing import List, Optional
-
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from . import models
 from .schemas import ClothingCreate, OutfitCreate, UserCreate, UserUpdate
 
-
 # --- clothes ---------------------------------------------------------------
 
-def list_clothes(session: Session) -> List[models.Clothing]:
+
+def list_clothes(session: Session) -> list[models.Clothing]:
     stmt = select(models.Clothing).order_by(models.Clothing.created_at.desc(), models.Clothing.id.desc())
     return list(session.scalars(stmt))
 
 
-def get_clothing(session: Session, clothing_id: int) -> Optional[models.Clothing]:
+def get_clothing(session: Session, clothing_id: int) -> models.Clothing | None:
     return session.get(models.Clothing, clothing_id)
 
 
@@ -39,7 +37,8 @@ def delete_clothing(session: Session, clothing: models.Clothing) -> None:
 
 # --- users -----------------------------------------------------------------
 
-def list_users(session: Session) -> List[models.User]:
+
+def list_users(session: Session) -> list[models.User]:
     stmt = (
         select(models.User)
         .options(selectinload(models.User.outfits))
@@ -48,16 +47,16 @@ def list_users(session: Session) -> List[models.User]:
     return list(session.scalars(stmt))
 
 
-def get_user(session: Session, user_id: int) -> Optional[models.User]:
+def get_user(session: Session, user_id: int) -> models.User | None:
     return session.get(models.User, user_id)
 
 
-def get_user_with_outfits(session: Session, user_id: int) -> Optional[models.User]:
+def get_user_with_outfits(session: Session, user_id: int) -> models.User | None:
     stmt = select(models.User).options(selectinload(models.User.outfits)).where(models.User.id == user_id)
     return session.scalar(stmt)
 
 
-def get_user_by_username(session: Session, username: str) -> Optional[models.User]:
+def get_user_by_username(session: Session, username: str) -> models.User | None:
     return session.scalar(select(models.User).where(models.User.username == username))
 
 
@@ -79,9 +78,7 @@ def create_user(session: Session, payload: UserCreate, password_hash: str) -> mo
     return user
 
 
-def update_user(
-    session: Session, user: models.User, payload: UserUpdate, password_hash: Optional[str]
-) -> models.User:
+def update_user(session: Session, user: models.User, payload: UserUpdate, password_hash: str | None) -> models.User:
     """Raises sqlalchemy.exc.IntegrityError if the new username is taken (the session is rolled back)."""
     user.username = payload.username
     user.role = payload.role
@@ -102,14 +99,13 @@ def delete_user(session: Session, user: models.User) -> None:
 
 def bump_session_version(session: Session, user: models.User) -> None:
     session.execute(
-        update(models.User)
-        .where(models.User.id == user.id)
-        .values(session_version=models.User.session_version + 1)
+        update(models.User).where(models.User.id == user.id).values(session_version=models.User.session_version + 1)
     )
     session.commit()
 
 
 # --- outfits ---------------------------------------------------------------
+
 
 def _outfit_query():
     return select(models.Outfit).options(
@@ -118,18 +114,18 @@ def _outfit_query():
     )
 
 
-def list_outfits(session: Session, owner_id: Optional[int] = None) -> List[models.Outfit]:
+def list_outfits(session: Session, owner_id: int | None = None) -> list[models.Outfit]:
     stmt = _outfit_query().order_by(models.Outfit.created_at.desc(), models.Outfit.id.desc())
     if owner_id is not None:
         stmt = stmt.where(models.Outfit.user_id == owner_id)
     return list(session.scalars(stmt))
 
 
-def get_outfit(session: Session, outfit_id: int) -> Optional[models.Outfit]:
+def get_outfit(session: Session, outfit_id: int) -> models.Outfit | None:
     return session.scalar(_outfit_query().where(models.Outfit.id == outfit_id))
 
 
-def _existing_clothing_ids(session: Session, clothing_ids: List[int]) -> List[int]:
+def _existing_clothing_ids(session: Session, clothing_ids: list[int]) -> list[int]:
     if not clothing_ids:
         return []
     found = set(session.scalars(select(models.Clothing.id).where(models.Clothing.id.in_(clothing_ids))))
@@ -139,9 +135,7 @@ def _existing_clothing_ids(session: Session, clothing_ids: List[int]) -> List[in
 def create_outfit(session: Session, payload: OutfitCreate) -> models.Outfit:
     data = payload.model_dump(exclude={"clothing_ids"})
     outfit = models.Outfit(**data)
-    outfit.items = [
-        models.OutfitItem(clothing_id=cid) for cid in _existing_clothing_ids(session, payload.clothing_ids)
-    ]
+    outfit.items = [models.OutfitItem(clothing_id=cid) for cid in _existing_clothing_ids(session, payload.clothing_ids)]
     session.add(outfit)
     session.commit()
     return outfit

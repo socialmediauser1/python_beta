@@ -117,7 +117,9 @@ def add_clothing(admin_client: TestClient, name: str = "Red hat", category: str 
 
 
 def add_outfit(c: TestClient, name: str = "Party", clothing_ids=()) -> int:
-    r = post(c, "/outfits/new", {"name": name, "clothing_ids": [str(i) for i in clothing_ids]}, token_from="/outfits/new")
+    r = post(
+        c, "/outfits/new", {"name": name, "clothing_ids": [str(i) for i in clothing_ids]}, token_from="/outfits/new"
+    )
     assert r.status_code == 303, r.text
     return int(r.headers["location"].rsplit("/", 1)[1])
 

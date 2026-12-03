@@ -3,7 +3,7 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 
@@ -12,8 +12,8 @@ from app.database import SessionLocal
 
 from .conftest import ADMIN, csrf, login, post, signup, user_id
 
-
 # --- sessions ----------------------------------------------------------------
+
 
 def test_forged_user_id_cookie_is_ignored(client):
     # The old app trusted a plain user_id cookie; only the signed session counts now.
@@ -33,8 +33,12 @@ def test_password_change_ends_other_sessions(admin, make_client):
     victim = make_client()
     signup(victim, "vera", "vera-pass-1")
     uid = user_id("vera")
-    r = post(admin, f"/users/{uid}/edit", {"username": "vera", "password": "new-pass-22", "role": "designer"},
-             token_from=f"/users/{uid}/edit")
+    r = post(
+        admin,
+        f"/users/{uid}/edit",
+        {"username": "vera", "password": "new-pass-22", "role": "designer"},
+        token_from=f"/users/{uid}/edit",
+    )
     assert r.status_code == 303
     assert victim.get("/outfits", follow_redirects=False).status_code == 303
 
@@ -59,6 +63,7 @@ def test_deleted_user_session_is_dropped(admin, make_client):
 
 
 # --- CSRF -----------------------------------------------------------------------
+
 
 def test_post_without_or_with_wrong_csrf_token_is_rejected(admin):
     assert admin.post("/clothes/new", data={"name": "Hat", "category": "hats"}).status_code == 403
@@ -87,6 +92,7 @@ def test_https_from_proxy_is_trusted(make_client):
 
 
 # --- passwords and usernames --------------------------------------------------------
+
 
 def test_login_with_very_long_password_is_401_not_500(client):
     signup(client, "longpw", "short-pass-1")
@@ -152,6 +158,7 @@ def test_friendly_validation_messages(client):
 
 # --- rate limits -------------------------------------------------------------------
 
+
 def test_login_is_limited_per_address_and_account(make_client):
     owner = make_client("192.0.2.10")
     signup(owner, "target", "target-pass-1")
@@ -170,7 +177,9 @@ def test_parallel_guesses_cannot_exceed_the_limit(make_client):
     token = csrf(attacker)
 
     def guess(i):
-        return attacker.post("/login", data={"username": "victim", "password": f"guess-{i}", "csrf_token": token}).status_code
+        return attacker.post(
+            "/login", data={"username": "victim", "password": f"guess-{i}", "csrf_token": token}
+        ).status_code
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         codes = list(pool.map(guess, range(10)))
@@ -183,7 +192,7 @@ def test_limit_window_expires(make_client):
         login(c, "admin", "wrong-pass")
     assert login(c, *ADMIN).status_code == 429
     with SessionLocal() as s:
-        s.execute(update(models.RateLimit).values(window_started=datetime.now(timezone.utc) - timedelta(minutes=6)))
+        s.execute(update(models.RateLimit).values(window_started=datetime.now(UTC) - timedelta(minutes=6)))
         s.commit()
     assert login(c, *ADMIN).status_code == 303
 

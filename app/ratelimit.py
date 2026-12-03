@@ -8,7 +8,7 @@ account from elsewhere.
 
 import random
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import case, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -42,7 +42,7 @@ def _key(limit: Limit, *parts: str) -> str:
 
 def hit(session: Session, limit: Limit, *parts: str) -> bool:
     """Count one attempt. Returns False when the limit for this window is exceeded."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expired = RateLimit.window_started < now - limit.window
     insert = pg_insert if IS_POSTGRES else sqlite_insert
     stmt = insert(RateLimit).values(key=_key(limit, *parts), hits=1, window_started=now)

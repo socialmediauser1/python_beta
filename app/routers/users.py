@@ -80,14 +80,24 @@ def create_user(
         payload = UserCreate(**cleaned)
     except ValidationError as exc:
         return _form(
-            request, "Add User", "/users/new", False, values_for_display(cleaned), error_messages(exc),
+            request,
+            "Add User",
+            "/users/new",
+            False,
+            values_for_display(cleaned),
+            error_messages(exc),
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     try:
         user = crud.create_user(session, payload, get_password_hash(payload.password))
     except IntegrityError:
         return _form(
-            request, "Add User", "/users/new", False, values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            request,
+            "Add User",
+            "/users/new",
+            False,
+            values_for_display(cleaned),
+            {"username": USERNAME_TAKEN},
             status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     return RedirectResponse(url=f"/users/{user.id}", status_code=status.HTTP_303_SEE_OTHER)
