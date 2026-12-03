@@ -36,9 +36,30 @@ jobs:
       - name: pip-audit (known vulnerabilities in pinned dependencies)
         run: pipx run pip-audit -r requirements.txt
 
+  # Also stage 1: infrastructure code is checked as strictly as application code.
+  iac:
+    runs-on: ubuntu-latest
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      - uses: actions/cache@v6
+        with:
+          path: .terraform-plugin-cache
+          key: terraform-${{ runner.os }}-${{ hashFiles('infra/aws/.terraform.lock.hcl') }}
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff infra
+      - name: terraform validate
+        working-directory: infra/aws
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
   # Stage 2: the same suite on SQLite (local runs) and on PostgreSQL (what production uses).
   test:
-    needs: lint
+    needs: [lint, iac]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

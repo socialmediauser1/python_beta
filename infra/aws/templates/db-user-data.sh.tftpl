@@ -1,0 +1,18 @@
+#!/bin/bash
+# Runs once at first boot of the database instance (rendered by Terraform).
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Data lives on the instance's encrypted EBS volume, so a container restart keeps it.
+mkdir -p /var/lib/costume/pgdata
+
+docker run -d --name postgres --restart unless-stopped \
+  -e POSTGRES_DB=${db_name} \
+  -e POSTGRES_USER=${db_user} \
+  -e POSTGRES_PASSWORD=${db_password} \
+  -v /var/lib/costume/pgdata:/var/lib/postgresql/data \
+  -p 5432:5432 \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  postgres:17-alpine
