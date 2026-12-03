@@ -1,279 +1,172 @@
-from typing import Dict, List
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import select
+from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from .. import crud, models
 from ..database import get_session
+from ..dependencies import (
+    IdPath,
+    can_manage_outfit,
+    ensure_can_manage_outfit,
+    get_current_user_obj,
+    require_designer,
+)
+from ..forms import checked_form, clean_form, error_messages, int_list, values_for_display
 from ..schemas import OutfitCreate
-from ..dependencies import get_current_user_obj
+from ..templating import templates
 
-
-templates = Jinja2Templates(directory="templates")
 router = APIRouter(tags=["outfits"])
 
 
-def _prepare_form_data(form_data) -> Dict[str, str | None | List[int]]:
-    cleaned: Dict[str, str | None | List[int]] = {}
-    clothing_ids = []
-    
-    for key, value in form_data.multi_items():
-        if key == "clothing_ids":
-            try:
-                clothing_ids.append(int(value))
-            except (ValueError, TypeError):
-                pass
-        elif isinstance(value, str):
-            cleaned[key] = value.strip() or None
-        else:
-            cleaned[key] = value
-    
-    if clothing_ids:
-        cleaned["clothing_ids"] = clothing_ids
-    else:
-        cleaned["clothing_ids"] = []
-    
-    return cleaned
+def _get_or_404(session: Session, outfit_id: int) -> models.Outfit:
+    outfit = crud.get_outfit(session, outfit_id)
+    if outfit is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return outfit
 
 
-def _prepare_form_values_for_display(form_values: Dict) -> Dict[str, str | List[int]]:
-    result = {}
-    for k, v in form_values.items():
-        if k == "clothing_ids":
-            result[k] = v if isinstance(v, list) else []
-        else:
-            result[k] = (v if v is not None else "")
-    return result
+def _form(
+    request: Request,
+    session: Session,
+    user: models.User,
+    title: str,
+    action: str,
+    form_values: dict,
+    errors: dict,
+    status_code: int = 200,
+):
+    return templates.TemplateResponse(
+        request,
+        "outfits/form.html",
+        {
+            "page_title": title,
+            "action": action,
+            "clothes": crud.list_clothes(session),
+            # Only admins choose the designer, and only when editing.
+            "users": crud.list_users(session) if user.is_admin and action != "/outfits/new" else None,
+            "form_values": form_values,
+            "errors": errors,
+        },
+        status_code=status_code,
+    )
+
+
+def _parse(cleaned: dict, user: models.User, session: Session):
+    """Validate the submitted outfit (cleaned["user_id"] is already decided). Returns (payload, errors)."""
+    cleaned["clothing_ids"] = int_list(cleaned.get("clothing_ids", []))
+    try:
+        payload = OutfitCreate(**cleaned)
+    except ValidationError as exc:
+        return None, error_messages(exc)
+    if user.is_admin and crud.get_user(session, payload.user_id) is None:
+        return None, {"user_id": "That designer does not exist."}
+    return payload, {}
 
 
 @router.get("/outfits", response_class=HTMLResponse)
 def list_outfits(
-    request: Request, 
-    session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    request: Request, session: Session = Depends(get_session), user: models.User = Depends(get_current_user_obj)
 ):
-    if user.role.value == "admin":
-        outfits = crud.list_outfits(session)
-    else:
-        stmt = (
-            select(models.Outfit)
-            .options(joinedload(models.Outfit.user), joinedload(models.Outfit.items).joinedload(models.OutfitItem.clothing))
-            .where(models.Outfit.user_id == user.id)
-            .order_by(models.Outfit.created_at.desc())
-        )
-        outfits = list(session.scalars(stmt).unique())
-    
-    return templates.TemplateResponse(
-        "outfits/list.html",
-        {"request": request, "outfits": outfits, "page_title": "Outfits"},
-    )
+    outfits = crud.list_outfits(session, owner_id=None if user.is_admin else user.id)
+    return templates.TemplateResponse(request, "outfits/list.html", {"outfits": outfits, "page_title": "Outfits"})
 
 
 @router.get("/outfits/new", response_class=HTMLResponse)
 def new_outfit_form(
-    request: Request, 
-    session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    request: Request, session: Session = Depends(get_session), user: models.User = Depends(require_designer)
 ):
-    clothes = crud.list_clothes(session)
-    return templates.TemplateResponse(
-        "outfits/form.html",
-        {
-            "request": request,
-            "page_title": "Create Outfit",
-            "action": "/outfits/new",
-            "clothes": clothes,
-            "form_values": {"clothing_ids": []},
-            "errors": {},
-        },
-    )
+    return _form(request, session, user, "Create Outfit", "/outfits/new", {"clothing_ids": []}, {})
 
 
 @router.post("/outfits/new", response_class=HTMLResponse)
-async def create_outfit(
-    request: Request, 
+def create_outfit(
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    user: models.User = Depends(require_designer),
 ):
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-    
-    cleaned["user_id"] = user.id
-    
-    try:
-        payload = OutfitCreate(**cleaned)
-    except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            else:
-                errors[field] = msg
-        
-        clothes = crud.list_clothes(session)
-        return templates.TemplateResponse(
-            "outfits/form.html",
-            {
-                "request": request,
-                "page_title": "Create Outfit",
-                "action": "/outfits/new",
-                "clothes": clothes,
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+    cleaned = clean_form(form, list_fields=("clothing_ids",))
+    cleaned["user_id"] = user.id  # new outfits always belong to the person creating them
+    payload, errors = _parse(cleaned, user, session)
+    if errors:
+        return _form(
+            request, session, user, "Create Outfit", "/outfits/new", values_for_display(cleaned), errors,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-
     outfit = crud.create_outfit(session, payload)
-    return RedirectResponse(
-        url=f"/outfits/{outfit.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    return RedirectResponse(url=f"/outfits/{outfit.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/outfits/{outfit_id}", response_class=HTMLResponse)
 def outfit_detail(
-    outfit_id: int, request: Request, session: Session = Depends(get_session)
+    outfit_id: IdPath,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: models.User = Depends(get_current_user_obj),
 ):
-    outfit = crud.get_outfit(session, outfit_id)
-    if not outfit:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    outfit = _get_or_404(session, outfit_id)
+    ensure_can_manage_outfit(user, outfit)
     return templates.TemplateResponse(
+        request,
         "outfits/detail.html",
-        {"request": request, "outfit": outfit, "page_title": outfit.name},
+        {"outfit": outfit, "page_title": outfit.name, "can_manage": can_manage_outfit(user, outfit)},
     )
 
 
 @router.get("/outfits/{outfit_id}/edit", response_class=HTMLResponse)
 def edit_outfit_form(
-    outfit_id: int, 
-    request: Request, 
+    outfit_id: IdPath,
+    request: Request,
     session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    user: models.User = Depends(require_designer),
 ):
-    outfit = crud.get_outfit(session, outfit_id)
-    if not outfit:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    
-    is_admin = user.role.value == "admin"
-    if not is_admin and outfit.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-    
-    clothes = crud.list_clothes(session)
-    clothing_ids = [item.clothing_id for item in outfit.items]
-    
-    users = None
-    if is_admin:
-        users = crud.list_users(session)
-    
-    return templates.TemplateResponse(
-        "outfits/form.html",
-        {
-            "request": request,
-            "page_title": f"Edit {outfit.name}",
-            "action": f"/outfits/{outfit.id}/edit",
-            "clothes": clothes,
-            "users": users,
-            "is_admin": is_admin,
-            "form_values": {
-                "name": outfit.name,
-                "occasion": outfit.occasion or "",
-                "notes": outfit.notes or "",
-                "user_id": str(outfit.user_id),
-                "clothing_ids": clothing_ids,
-            },
-            "errors": {},
-        },
-    )
+    outfit = _get_or_404(session, outfit_id)
+    ensure_can_manage_outfit(user, outfit)
+    values = {
+        "name": outfit.name,
+        "occasion": outfit.occasion or "",
+        "notes": outfit.notes or "",
+        "user_id": outfit.user_id,
+        "clothing_ids": [item.clothing_id for item in outfit.items],
+    }
+    return _form(request, session, user, f"Edit {outfit.name}", f"/outfits/{outfit.id}/edit", values, {})
 
 
 @router.post("/outfits/{outfit_id}/edit", response_class=HTMLResponse)
-async def update_outfit(
-    outfit_id: int, 
-    request: Request, 
+def update_outfit(
+    outfit_id: IdPath,
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    user: models.User = Depends(require_designer),
 ):
-    outfit = crud.get_outfit(session, outfit_id)
-    if not outfit:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    
-    is_admin = user.role.value == "admin"
-    if not is_admin and outfit.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-    
-    if not is_admin:
-        cleaned["user_id"] = user.id
-    elif "user_id" in cleaned and cleaned["user_id"]:
-        try:
-            cleaned["user_id"] = int(cleaned["user_id"])
-        except (ValueError, TypeError):
-            cleaned["user_id"] = user.id
+    outfit = _get_or_404(session, outfit_id)
+    ensure_can_manage_outfit(user, outfit)
+    cleaned = clean_form(form, list_fields=("clothing_ids",))
+    if user.is_admin:
+        cleaned["user_id"] = int_list([cleaned["user_id"]])[0] if cleaned.get("user_id") else outfit.user_id
     else:
-        cleaned["user_id"] = user.id
-
-    try:
-        payload = OutfitCreate(**cleaned)
-    except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            else:
-                errors[field] = msg
-        
-        clothes = crud.list_clothes(session)
-        users = None
-        if is_admin:
-            users = crud.list_users(session)
-        return templates.TemplateResponse(
-            "outfits/form.html",
-            {
-                "request": request,
-                "page_title": f"Edit {outfit.name}",
-                "action": f"/outfits/{outfit.id}/edit",
-                "clothes": clothes,
-                "users": users,
-                "is_admin": is_admin,
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        cleaned["user_id"] = user.id  # designers cannot give their outfits away
+    payload, errors = _parse(cleaned, user, session)
+    if errors:
+        return _form(
+            request, session, user, f"Edit {outfit.name}", f"/outfits/{outfit.id}/edit",
+            values_for_display(cleaned), errors, status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-
     crud.update_outfit(session, outfit, payload)
-    return RedirectResponse(
-        url=f"/outfits/{outfit.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    return RedirectResponse(url=f"/outfits/{outfit.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/outfits/{outfit_id}/delete", response_class=HTMLResponse)
 def delete_outfit(
-    outfit_id: int, 
-    request: Request, 
+    outfit_id: IdPath,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    user: models.User = Depends(get_current_user_obj)
+    user: models.User = Depends(require_designer),
 ):
-    outfit = crud.get_outfit(session, outfit_id)
-    if not outfit:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    
-    is_admin = user.role.value == "admin"
-    if not is_admin and outfit.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-    
+    outfit = _get_or_404(session, outfit_id)
+    ensure_can_manage_outfit(user, outfit)
     crud.delete_outfit(session, outfit)
     return RedirectResponse(url="/outfits", status_code=status.HTTP_303_SEE_OTHER)

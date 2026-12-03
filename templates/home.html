@@ -24,10 +24,10 @@
             <p>Create and manage your outfits</p>
             <div class="card-actions">
                 <a class="button" href="/outfits">View All</a>
-                <a class="button primary" href="/outfits/new">Create Outfit</a>
+                {% if current_user.can_design %}<a class="button primary" href="/outfits/new">Create Outfit</a>{% endif %}
             </div>
         </article>
-        {% if request.state.is_admin %}
+        {% if current_user.is_admin %}
         <article class="card">
             <h3>Admin Panel</h3>
             <p>Manage clothing catalog and users</p>

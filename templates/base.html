@@ -12,11 +12,13 @@
         <a href="/">Home</a>
         <a href="/clothes">Catalog</a>
         <a href="/outfits">Outfits</a>
-        {% if request.state.is_admin %}
+        {% if current_user and current_user.is_admin %}
             <a href="/users">Users</a>
         {% endif %}
-        {% if request.cookies.get('user_id') %}
+        {% if current_user %}
+            <span class="nav-user">{{ current_user.username }}</span>
             <form method="post" action="/logout" style="display: inline; margin-left: 1rem;">
+                <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
                 <button type="submit" style="background: none; border: none; color: inherit; text-decoration: underline; cursor: pointer; font-size: inherit; font-family: inherit;">Logout</button>
             </form>
         {% else %}
@@ -28,7 +30,7 @@
     {% block content %}{% endblock %}
 </main>
 <footer>
-    <small>Beta version of the outfit builder.</small>
+    <small>Costume Constructor &middot; outfit builder</small>
 </footer>
 </body>
 </html>

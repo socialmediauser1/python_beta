@@ -3,7 +3,11 @@
 {% block content %}
 <section class="form-card">
     <h2>Sign Up</h2>
+    {% if errors.get('general') %}
+        <div class="error-message">{{ errors.get('general') }}</div>
+    {% endif %}
     <form method="post" action="/signup">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
         <label>
             Username
             <input type="text" name="username" value="{{ form_values.get('username', '') }}" required>
@@ -12,7 +16,7 @@
         <label>
             Password
             <input type="password" name="password" required>
-            <small>Minimum 6 characters</small>
+            <small>At least 6 characters (at most 72 bytes). Username: lowercase letters, digits, . _ -</small>
             {% if errors.get('password') %}<small class="error">{{ errors.get('password') }}</small>{% endif %}
         </label>
         <div class="form-actions">

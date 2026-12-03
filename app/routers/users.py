@@ -1,198 +1,159 @@
-from typing import Dict
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from .. import crud
-from ..database import get_session
-from ..schemas import UserCreate
-from ..auth import get_password_hash
-from ..dependencies import require_admin
-from ..models import User
+from ..auth import get_password_hash, log_in
+from ..database import IS_POSTGRES, get_session
+from ..dependencies import IdPath, require_admin
+from ..forms import checked_form, clean_form, error_messages, values_for_display
+from ..models import User, UserRole
+from ..schemas import UserCreate, UserUpdate
+from ..templating import templates
 
-
-templates = Jinja2Templates(directory="templates")
 router = APIRouter(tags=["users"])
 
-
-def _prepare_form_data(form_data) -> Dict[str, str | None]:
-    cleaned: Dict[str, str | None] = {}
-    for key, value in form_data.multi_items():
-        if isinstance(value, str):
-            cleaned[key] = value.strip() or None
-        else:
-            cleaned[key] = value
-    return cleaned
+ROLE_OPTIONS = [(role.value, role.name.capitalize()) for role in UserRole]
+USERNAME_TAKEN = "This username is already taken."
+LAST_ADMIN = "There must always be at least one administrator."
+ADMIN_LOCK_KEY = 0x0C057002  # any constant; shared by every replica
 
 
-def _prepare_form_values_for_display(form_values: Dict[str, str | None]) -> Dict[str, str]:
-    return {k: (v if v is not None else "") for k, v in form_values.items()}
+def _get_or_404(session: Session, user_id: int) -> User:
+    user = crud.get_user_with_outfits(session, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return user
+
+
+def _form(request: Request, title: str, action: str, editing: bool, form_values: dict, errors: dict, status_code=200):
+    return templates.TemplateResponse(
+        request,
+        "users/form.html",
+        {
+            "page_title": title,
+            "action": action,
+            "editing": editing,
+            "role_options": ROLE_OPTIONS,
+            "form_values": form_values,
+            "errors": errors,
+        },
+        status_code=status_code,
+    )
+
+
+def _is_last_admin(session: Session, user: User) -> bool:
+    if not user.is_admin:
+        return False
+    if IS_POSTGRES:
+        # Held until this request commits, so two admins demoting each other at once
+        # on different replicas cannot both pass the check.
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADMIN_LOCK_KEY})
+    return crud.count_admins(session) <= 1
 
 
 @router.get("/users", response_class=HTMLResponse)
-def list_users(
-    request: Request, 
-    session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
-):
-    users = crud.list_users(session)
+def list_users(request: Request, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
     return templates.TemplateResponse(
-        "users/list.html",
-        {"request": request, "users": users, "page_title": "Users"},
+        request, "users/list.html", {"users": crud.list_users(session), "page_title": "Users"}
     )
 
 
 @router.get("/users/new", response_class=HTMLResponse)
 def new_user_form(request: Request, admin: User = Depends(require_admin)):
-    return templates.TemplateResponse(
-        "users/form.html",
-        {
-            "request": request,
-            "page_title": "Add User",
-            "action": "/users/new",
-            "form_values": {},
-            "errors": {},
-        },
-    )
+    return _form(request, "Add User", "/users/new", False, {"role": UserRole.DESIGNER.value}, {})
 
 
 @router.post("/users/new", response_class=HTMLResponse)
-async def create_user(
-    request: Request, 
+def create_user(
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
+    cleaned = clean_form(form)
     try:
         payload = UserCreate(**cleaned)
     except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            else:
-                errors[field] = msg
-        return templates.TemplateResponse(
-            "users/form.html",
-            {
-                "request": request,
-                "page_title": "Add User",
-                "action": "/users/new",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        return _form(
+            request, "Add User", "/users/new", False, values_for_display(cleaned), error_messages(exc),
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-
-    password_hash = get_password_hash(payload.password)
-    user = crud.create_user(session, payload, password_hash)
-    return RedirectResponse(
-        url=f"/users/{user.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    try:
+        user = crud.create_user(session, payload, get_password_hash(payload.password))
+    except IntegrityError:
+        return _form(
+            request, "Add User", "/users/new", False, values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    return RedirectResponse(url=f"/users/{user.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/users/{user_id}", response_class=HTMLResponse)
 def user_detail(
-    user_id: int, 
-    request: Request, 
-    session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    user_id: IdPath, request: Request, session: Session = Depends(get_session), admin: User = Depends(require_admin)
 ):
-    user = crud.get_user(session, user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return templates.TemplateResponse(
-        "users/detail.html",
-        {"request": request, "user": user, "page_title": user.username},
-    )
+    user = _get_or_404(session, user_id)
+    return templates.TemplateResponse(request, "users/detail.html", {"user": user, "page_title": user.username})
 
 
 @router.get("/users/{user_id}/edit", response_class=HTMLResponse)
 def edit_user_form(
-    user_id: int, 
-    request: Request, 
-    session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    user_id: IdPath, request: Request, session: Session = Depends(get_session), admin: User = Depends(require_admin)
 ):
-    user = crud.get_user(session, user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return templates.TemplateResponse(
-        "users/form.html",
-        {
-            "request": request,
-            "page_title": f"Edit {user.username}",
-            "action": f"/users/{user.id}/edit",
-            "form_values": {
-                "username": user.username,
-            },
-            "errors": {},
-        },
-    )
+    user = _get_or_404(session, user_id)
+    values = {"username": user.username, "role": user.role.value}
+    return _form(request, f"Edit {user.username}", f"/users/{user.id}/edit", True, values, {})
 
 
 @router.post("/users/{user_id}/edit", response_class=HTMLResponse)
-async def update_user(
-    user_id: int, 
-    request: Request, 
+def update_user(
+    user_id: IdPath,
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    user = crud.get_user(session, user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    user = _get_or_404(session, user_id)
+    title, action = f"Edit {user.username}", f"/users/{user.id}/edit"
+    cleaned = clean_form(form)
 
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-
-    try:
-        payload = UserCreate(**cleaned)
-    except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            else:
-                errors[field] = msg
-        return templates.TemplateResponse(
-            "users/form.html",
-            {
-                "request": request,
-                "page_title": f"Edit {user.username}",
-                "action": f"/users/{user.id}/edit",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+    def fail(errors: dict):
+        return _form(
+            request, title, action, True, values_for_display(cleaned), errors, status.HTTP_422_UNPROCESSABLE_CONTENT
         )
 
-    password_hash = get_password_hash(payload.password)
-    crud.update_user(session, user, payload, password_hash)
-    return RedirectResponse(
-        url=f"/users/{user.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    try:
+        payload = UserUpdate(**cleaned)
+    except ValidationError as exc:
+        return fail(error_messages(exc))
+    if payload.role != UserRole.ADMIN and _is_last_admin(session, user):
+        return fail({"role": LAST_ADMIN})
+
+    password_hash = get_password_hash(payload.password) if payload.password else None
+    try:
+        crud.update_user(session, user, payload, password_hash)
+    except IntegrityError:
+        return fail({"username": USERNAME_TAKEN})
+
+    if user.id == admin.id and password_hash is not None:
+        log_in(request, user)  # keep the admin signed in after changing their own password
+    return RedirectResponse(url=f"/users/{user.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/users/{user_id}/delete", response_class=HTMLResponse)
 def delete_user(
-    user_id: int, 
-    request: Request, 
+    user_id: IdPath,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    user = crud.get_user(session, user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    user = _get_or_404(session, user_id)
+    if _is_last_admin(session, user):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=LAST_ADMIN)
     crud.delete_user(session, user)
     return RedirectResponse(url="/users", status_code=status.HTTP_303_SEE_OTHER)

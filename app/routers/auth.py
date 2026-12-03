@@ -1,152 +1,128 @@
-from typing import Dict
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
-from .. import crud
+from .. import crud, models
+from .. import ratelimit
+from ..auth import authenticate_user, get_password_hash, log_in, log_out
+from ..config import settings
 from ..database import get_session
+from ..dependencies import get_optional_user
+from ..forms import checked_form, clean_form, error_messages, values_for_display
+from ..models import UserRole
 from ..schemas import UserCreate, UserLogin
-from ..auth import get_password_hash, authenticate_user
+from ..templating import templates
 
-templates = Jinja2Templates(directory="templates")
 router = APIRouter(tags=["auth"])
 
-
-def _prepare_form_data(form_data) -> Dict[str, str | None]:
-    cleaned: Dict[str, str | None] = {}
-    for key, value in form_data.multi_items():
-        if isinstance(value, str):
-            cleaned[key] = value.strip() or None
-        else:
-            cleaned[key] = value
-    return cleaned
+USERNAME_TAKEN = "This username is already taken."
+TOO_MANY = "Too many attempts from your network. Wait a few minutes and try again."
 
 
-def _prepare_form_values_for_display(form_values: Dict[str, str | None]) -> Dict[str, str]:
-    return {k: (v if v is not None else "") for k, v in form_values.items()}
+def _render(request: Request, name: str, title: str, form_values=None, errors=None, status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        name,
+        {"page_title": title, "form_values": form_values or {}, "errors": errors or {}},
+        status_code=status_code,
+    )
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_form(request: Request):
-    return templates.TemplateResponse(
-        "auth/login.html",
-        {
-            "request": request,
-            "page_title": "Login",
-            "form_values": {},
-            "errors": {},
-        },
-    )
+def login_form(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+    if user is not None:
+        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    return _render(request, "auth/login.html", "Login")
 
 
 @router.post("/login", response_class=HTMLResponse)
-async def login(request: Request, session: Session = Depends(get_session)):
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-    
+def login(request: Request, form: FormData = Depends(checked_form), session: Session = Depends(get_session)):
+    cleaned = clean_form(form)
     try:
         payload = UserLogin(**cleaned)
     except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            errors[field] = error["msg"]
-        return templates.TemplateResponse(
-            "auth/login.html",
-            {
-                "request": request,
-                "page_title": "Login",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        return _render(
+            request, "auth/login.html", "Login", values_for_display(cleaned), error_messages(exc),
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    
+
+    address = ratelimit.client_address(request)
+    # Counted before the password is checked, so parallel guesses cannot exceed the limit.
+    # Keyed by client address: nobody can lock someone else out from another network.
+    allowed = ratelimit.hit(session, ratelimit.LOGIN_PER_ADDRESS, address) and ratelimit.hit(
+        session, ratelimit.LOGIN_PER_ACCOUNT, address, payload.username
+    )
+    if not allowed:
+        return _render(
+            request, "auth/login.html", "Login", values_for_display(cleaned), {"general": TOO_MANY},
+            status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
     user = authenticate_user(session, payload.username, payload.password)
-    if not user:
-        return templates.TemplateResponse(
-            "auth/login.html",
-            {
-                "request": request,
-                "page_title": "Login",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": {"general": "Invalid username or password"},
-            },
-            status_code=status.HTTP_401_UNAUTHORIZED,
+    if user is None:
+        return _render(
+            request, "auth/login.html", "Login", values_for_display(cleaned),
+            {"general": "Invalid username or password."}, status.HTTP_401_UNAUTHORIZED,
         )
-    
-    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    response.set_cookie(key="user_id", value=str(user.id), httponly=True, samesite="lax")
-    return response
+
+    ratelimit.reset(session, ratelimit.LOGIN_PER_ACCOUNT, address, payload.username)
+    log_in(request, user)
+    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/signup", response_class=HTMLResponse)
-def signup_form(request: Request):
-    return templates.TemplateResponse(
-        "auth/signup.html",
-        {
-            "request": request,
-            "page_title": "Sign Up",
-            "form_values": {},
-            "errors": {},
-        },
-    )
+def signup_form(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+    if user is not None:
+        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    return _render(request, "auth/signup.html", "Sign Up")
 
 
 @router.post("/signup", response_class=HTMLResponse)
-async def signup(request: Request, session: Session = Depends(get_session)):
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-    
-    existing_user = crud.get_user_by_username(session, cleaned.get("username", ""))
-    if existing_user:
-        return templates.TemplateResponse(
-            "auth/signup.html",
-            {
-                "request": request,
-                "page_title": "Sign Up",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": {"username": "This username is already taken"},
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        )
-    
+def signup(request: Request, form: FormData = Depends(checked_form), session: Session = Depends(get_session)):
+    cleaned = clean_form(form)
+    cleaned.pop("role", None)  # self sign-up always creates a designer
     try:
-        payload = UserCreate(**cleaned)
+        payload = UserCreate(**cleaned, role=UserRole.DESIGNER)
     except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            else:
-                errors[field] = msg
-        return templates.TemplateResponse(
-            "auth/signup.html",
-            {
-                "request": request,
-                "page_title": "Sign Up",
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        return _render(
+            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), error_messages(exc),
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    
-    password_hash = get_password_hash(payload.password)
-    user = crud.create_user(session, payload, password_hash)
-    
-    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    response.set_cookie(key="user_id", value=str(user.id), httponly=True, samesite="lax")
-    return response
+
+    if not ratelimit.hit(session, ratelimit.SIGNUP_PER_ADDRESS, ratelimit.client_address(request)):
+        return _render(
+            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"general": TOO_MANY},
+            status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    # The configured admin name is reserved, even after that account is renamed or deleted.
+    if payload.username == settings.admin_username or crud.get_user_by_username(session, payload.username):
+        return _render(
+            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    try:
+        user = crud.create_user(session, payload, get_password_hash(payload.password))
+    except IntegrityError:  # someone took the name between the check and the insert
+        return _render(
+            request, "auth/signup.html", "Sign Up", values_for_display(cleaned), {"username": USERNAME_TAKEN},
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
+    log_in(request, user)
+    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/logout", response_class=HTMLResponse)
-def logout():
-    response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    response.delete_cookie(key="user_id")
-    return response
+def logout(
+    request: Request,
+    form: FormData = Depends(checked_form),
+    session: Session = Depends(get_session),
+    user: Optional[models.User] = Depends(get_optional_user),
+):
+    log_out(request, session, user)
+    return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)

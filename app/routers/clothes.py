@@ -1,208 +1,127 @@
-from typing import Dict
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from .. import crud
 from ..database import get_session
-from ..schemas import ClothingCategory, ClothingCreate
-from ..dependencies import require_admin
-from ..models import User
+from ..dependencies import IdPath, require_admin
+from ..forms import checked_form, clean_form, error_messages, values_for_display
+from ..models import ClothingCategory, User
+from ..schemas import ClothingCreate
+from ..templating import templates
 
-
-templates = Jinja2Templates(directory="templates")
 router = APIRouter(tags=["clothes"])
 
-
-def _prepare_form_data(form_data) -> Dict[str, str | None]:
-    cleaned: Dict[str, str | None] = {}
-    for key, value in form_data.multi_items():
-        if isinstance(value, str):
-            cleaned[key] = value.strip() or None
-        else:
-            cleaned[key] = value
-    return cleaned
+CATEGORY_OPTIONS = [(choice.value, choice.name.capitalize()) for choice in ClothingCategory]
 
 
-def _prepare_form_values_for_display(form_values: Dict[str, str | None]) -> Dict[str, str]:
-    return {k: (v if v is not None else "") for k, v in form_values.items()}
+def _get_or_404(session: Session, clothing_id: int):
+    item = crud.get_clothing(session, clothing_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return item
 
 
-def _category_options() -> list[tuple[str, str]]:
-    return [(choice.value, choice.name.capitalize()) for choice in ClothingCategory]
+def _form(request: Request, title: str, action: str, form_values: dict, errors: dict, status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        "clothes/form.html",
+        {
+            "page_title": title,
+            "action": action,
+            "category_options": CATEGORY_OPTIONS,
+            "form_values": form_values,
+            "errors": errors,
+        },
+        status_code=status_code,
+    )
 
 
 @router.get("/clothes", response_class=HTMLResponse)
 def list_clothes(request: Request, session: Session = Depends(get_session)):
-    clothes = crud.list_clothes(session)
-    
     return templates.TemplateResponse(
-        "clothes/list.html",
-        {"request": request, "clothes": clothes, "page_title": "Catalog"},
+        request, "clothes/list.html", {"clothes": crud.list_clothes(session), "page_title": "Catalog"}
     )
 
 
 @router.get("/clothes/new", response_class=HTMLResponse)
 def new_clothing_form(request: Request, admin: User = Depends(require_admin)):
-    return templates.TemplateResponse(
-        "clothes/form.html",
-        {
-            "request": request,
-            "page_title": "Add Item",
-            "action": "/clothes/new",
-            "category_options": _category_options(),
-            "form_values": {},
-            "errors": {},
-        },
-    )
+    return _form(request, "Add Item", "/clothes/new", {}, {})
 
 
 @router.post("/clothes/new", response_class=HTMLResponse)
-async def create_clothing(
-    request: Request, 
+def create_clothing(
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
+    cleaned = clean_form(form)
     try:
         payload = ClothingCreate(**cleaned)
     except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "value is not a valid" in msg.lower():
-                errors[field] = "Please select a valid option"
-            else:
-                errors[field] = msg
-        return templates.TemplateResponse(
-            "clothes/form.html",
-            {
-                "request": request,
-                "page_title": "Add Item",
-                "action": "/clothes/new",
-                "category_options": _category_options(),
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        return _form(
+            request, "Add Item", "/clothes/new", values_for_display(cleaned), error_messages(exc),
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-
     item = crud.create_clothing(session, payload)
-    return RedirectResponse(
-        url=f"/clothes/{item.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    return RedirectResponse(url=f"/clothes/{item.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/clothes/{clothing_id}", response_class=HTMLResponse)
-def clothing_detail(
-    clothing_id: int, request: Request, session: Session = Depends(get_session)
-):
-    item = crud.get_clothing(session, clothing_id)
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    
-    return templates.TemplateResponse(
-        "clothes/detail.html",
-        {"request": request, "item": item, "page_title": item.name},
-    )
+def clothing_detail(clothing_id: IdPath, request: Request, session: Session = Depends(get_session)):
+    item = _get_or_404(session, clothing_id)
+    return templates.TemplateResponse(request, "clothes/detail.html", {"item": item, "page_title": item.name})
 
 
 @router.get("/clothes/{clothing_id}/edit", response_class=HTMLResponse)
 def edit_clothing_form(
-    clothing_id: int, 
-    request: Request, 
+    clothing_id: IdPath,
+    request: Request,
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    item = crud.get_clothing(session, clothing_id)
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return templates.TemplateResponse(
-        "clothes/form.html",
-        {
-            "request": request,
-            "page_title": f"Edit {item.name}",
-            "action": f"/clothes/{item.id}/edit",
-            "category_options": _category_options(),
-            "form_values": {
-                "name": item.name,
-                "category": item.category.value if item.category else "",
-                "color": item.color or "",
-                "size": item.size or "",
-                "description": item.description or "",
-                "image_url": item.image_url or "",
-            },
-            "errors": {},
-        },
-    )
+    item = _get_or_404(session, clothing_id)
+    values = {
+        "name": item.name,
+        "category": item.category.value,
+        "color": item.color or "",
+        "size": item.size or "",
+        "description": item.description or "",
+        "image_url": item.image_url or "",
+    }
+    return _form(request, f"Edit {item.name}", f"/clothes/{item.id}/edit", values, {})
 
 
 @router.post("/clothes/{clothing_id}/edit", response_class=HTMLResponse)
-async def update_clothing(
-    clothing_id: int, 
-    request: Request, 
+def update_clothing(
+    clothing_id: IdPath,
+    request: Request,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    item = crud.get_clothing(session, clothing_id)
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-
-    form_raw = await request.form()
-    cleaned = _prepare_form_data(form_raw)
-
+    item = _get_or_404(session, clothing_id)
+    cleaned = clean_form(form)
     try:
         payload = ClothingCreate(**cleaned)
     except ValidationError as exc:
-        errors = {}
-        for error in exc.errors():
-            field = error["loc"][0] if error["loc"] else "unknown"
-            msg = error["msg"]
-            if "ensure this value has at least" in msg.lower():
-                errors[field] = f"This field is required and must be at least {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "ensure this value has at most" in msg.lower():
-                errors[field] = f"This field must be at most {error.get('ctx', {}).get('limit_value', '')} characters"
-            elif "value is not a valid" in msg.lower():
-                errors[field] = "Please select a valid option"
-            else:
-                errors[field] = msg
-        return templates.TemplateResponse(
-            "clothes/form.html",
-            {
-                "request": request,
-                "page_title": f"Edit {item.name}",
-                "action": f"/clothes/{item.id}/edit",
-                "category_options": _category_options(),
-                "form_values": _prepare_form_values_for_display(cleaned),
-                "errors": errors,
-            },
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        return _form(
+            request, f"Edit {item.name}", f"/clothes/{item.id}/edit", values_for_display(cleaned),
+            error_messages(exc), status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-
     crud.update_clothing(session, item, payload)
-    return RedirectResponse(
-        url=f"/clothes/{item.id}", status_code=status.HTTP_303_SEE_OTHER
-    )
+    return RedirectResponse(url=f"/clothes/{item.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/clothes/{clothing_id}/delete", response_class=HTMLResponse)
 def delete_clothing(
-    clothing_id: int, 
-    request: Request, 
+    clothing_id: IdPath,
+    form: FormData = Depends(checked_form),
     session: Session = Depends(get_session),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_admin),
 ):
-    item = crud.get_clothing(session, clothing_id)
-    if not item:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    crud.delete_clothing(session, item)
+    crud.delete_clothing(session, _get_or_404(session, clothing_id))
     return RedirectResponse(url="/clothes", status_code=status.HTTP_303_SEE_OTHER)

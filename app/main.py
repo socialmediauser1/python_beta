@@ -1,93 +1,125 @@
-from fastapi import FastAPI, Request, status, Depends
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Request, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from dotenv import load_dotenv
-from sqlalchemy.orm import Session
-from .database import Base, engine, get_session
-from .routers import clothes, outfits, users, auth
-from . import crud
-from .middleware import AdminStatusMiddleware
+from starlette.middleware.sessions import SessionMiddleware
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-load_dotenv()
+from . import models
+from .config import BASE_DIR, settings
+from .database import engine
+from .dependencies import get_optional_user
+from .routers import auth, clothes, outfits, users
+from .startup import current_revision, expected_revision, on_startup
+from .templating import templates
 
-app = FastAPI(title="Costume Constructor")
-templates = Jinja2Templates(directory="templates")
+logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("costume")
 
-app.add_middleware(AdminStatusMiddleware)
 
-@app.on_event("startup")
-def on_startup() -> None:
-    try:
-        Base.metadata.create_all(bind=engine)
-    except Exception as e:
-        print(f"Warning: Could not create database tables: {e}")
-        print("Application will continue, but database operations may fail.")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Errors here stop the process on purpose: a replica that cannot reach or migrate the
+    # database must not start taking traffic.
+    await run_in_threadpool(on_startup)
+    if settings.cookie_secure:
+        log.info("COOKIE_SECURE is on: the site must be reached over HTTPS or sign-in will not work")
+    yield
+    engine.dispose()
 
-app.include_router(clothes.router)
-app.include_router(outfits.router)
-app.include_router(users.router)
-app.include_router(auth.router)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+
+app = FastAPI(title="Costume Constructor", lifespan=lifespan)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.secret_key,
+    session_cookie="cc_session",
+    max_age=settings.session_max_age,
+    same_site="lax",
+    https_only=settings.cookie_secure,
+)
+# Added last = runs first: take the client address and scheme from X-Forwarded-* headers, but
+# only when they come from a trusted proxy (TRUSTED_PROXIES, e.g. the VPC range of the ALB).
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
+
+# Pages load the signed-in user once per request (FastAPI caches the dependency); the
+# health endpoints below deliberately do not.
+_page_deps = [Depends(get_optional_user)]
+
+app.include_router(clothes.router, dependencies=_page_deps)
+app.include_router(outfits.router, dependencies=_page_deps)
+app.include_router(users.router, dependencies=_page_deps)
+app.include_router(auth.router, dependencies=_page_deps)
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+def _error_page(request: Request, code: int, title: str, message: str):
+    return templates.TemplateResponse(
+        request,
+        "errors/error.html",
+        {"page_title": title, "error_code": code, "error_message": message},
+        status_code=code,
+    )
 
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if exc.status_code == 404:
-        return templates.TemplateResponse(
-            "errors/404.html",
-            {"request": request, "page_title": "Not Found"},
-            status_code=404
-        )
-    elif exc.status_code == 401:
+        return templates.TemplateResponse(request, "errors/404.html", {"page_title": "Not Found"}, status_code=404)
+    if exc.status_code == 401:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    elif exc.status_code == 403:
-        return templates.TemplateResponse(
-            "errors/error.html",
-            {
-                "request": request,
-                "page_title": "Access Denied",
-                "error_code": 403,
-                "error_message": "You don't have permission to access this resource. Admin access required."
-            },
-            status_code=403
-        )
-    return templates.TemplateResponse(
-        "errors/error.html",
-        {
-            "request": request,
-            "page_title": "Error",
-            "error_code": exc.status_code,
-            "error_message": exc.detail
-        },
-        status_code=exc.status_code
-    )
+    if exc.status_code == 403:
+        return _error_page(request, 403, "Access Denied", str(exc.detail))
+    return _error_page(request, exc.status_code, "Error", str(exc.detail))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    # The only request parameters validated by FastAPI are ids in the URL (forms are
+    # validated by the routes), so an invalid one means "no such page".
+    return templates.TemplateResponse(request, "errors/404.html", {"page_title": "Not Found"}, status_code=404)
 
 
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
-    return templates.TemplateResponse(
-        "errors/error.html",
-        {
-            "request": request,
-            "page_title": "Error",
-            "error_code": 500,
-            "error_message": "An unexpected error occurred. Please try again later."
-        },
-        status_code=500
-    )
+    log.exception("unhandled error on %s %s", request.method, request.url.path)
+    # The request's database session is gone (possibly mid-rollback): render without the user.
+    request.state.user = None
+    return _error_page(request, 500, "Error", "An unexpected error occurred. Please try again later.")
+
 
 @app.get("/", response_class=HTMLResponse)
-async def home(request: Request, session: Session = Depends(get_session)):
-    user_id = request.cookies.get("user_id")
-    if not user_id:
+def home(request: Request, user: Optional[models.User] = Depends(get_optional_user)):
+    if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    
-    return templates.TemplateResponse(
-        "home.html", {"request": request, "page_title": "Home"}
-    )
+    return templates.TemplateResponse(request, "home.html", {"page_title": "Home"})
 
-@app.get("/health", response_class=JSONResponse)
-async def healthcheck():
+
+@app.get("/healthz", response_class=JSONResponse)
+@app.get("/health", response_class=JSONResponse, include_in_schema=False)
+async def healthz():
+    """Liveness: the process answers. Async and database-free, so it still answers when every
+    worker thread is stuck waiting for a slow database (and the pod is not killed for that)."""
     return {"status": "ok"}
+
+
+@app.get("/readyz", response_class=JSONResponse)
+def readyz():
+    """Readiness: the database answers and has this release's schema. Send traffic only on 200."""
+    try:
+        with engine.connect() as conn:
+            revision = current_revision(conn)
+    except Exception as exc:
+        log.warning("readiness check failed: %s", exc.__class__.__name__)
+        return JSONResponse({"status": "unavailable", "database": "down"}, status_code=503)
+    if revision != expected_revision():
+        return JSONResponse(
+            {"status": "unavailable", "database": "up", "schema": revision, "expected": expected_revision()},
+            status_code=503,
+        )
+    return {"status": "ok", "database": "up", "schema": revision}

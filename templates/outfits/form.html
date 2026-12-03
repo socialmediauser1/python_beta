@@ -4,18 +4,19 @@
 <section class="form-card">
     <h2>{{ page_title }}</h2>
     <form method="post" action="{{ action }}">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
         <label>
             Name
             <input type="text" name="name" value="{{ form_values.get('name', '') }}" required>
             {% if errors.get('name') %}<small class="error">{{ errors.get('name') }}</small>{% endif %}
         </label>
-        {% if is_admin and users %}
+        {% if users %}
         <label>
             Designer (User)
             <select name="user_id" required>
                 <option value="">Select a user</option>
                 {% for user in users %}
-                    <option value="{{ user.id }}" {% if form_values.get('user_id') == user.id|string %}selected{% endif %}>{{ user.username }}</option>
+                    <option value="{{ user.id }}" {% if form_values.get('user_id')|string == user.id|string %}selected{% endif %}>{{ user.username }}</option>
                 {% endfor %}
             </select>
             {% if errors.get('user_id') %}<small class="error">{{ errors.get('user_id') }}</small>{% endif %}
@@ -38,11 +39,12 @@
                 {% for clothing in clothes %}
                     <label style="display: block; margin: 5px 0;">
                         <input type="checkbox" name="clothing_ids" value="{{ clothing.id }}" 
-                               {% if clothing.id in selected_ids %}checked{% endif %}>
+                               {% if clothing.id in selected_ids or clothing.id|string in selected_ids %}checked{% endif %}>
                         {{ clothing.name }} ({{ clothing.category.value }})
                     </label>
                 {% endfor %}
             </div>
+            {% if errors.get('clothing_ids') %}<small class="error">{{ errors.get('clothing_ids') }}</small>{% endif %}
             {% if not clothes %}
                 <p><small>No clothing items available in the catalog.</small></p>
             {% endif %}
