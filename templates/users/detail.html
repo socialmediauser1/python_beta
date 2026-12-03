@@ -27,6 +27,7 @@
     <section class="detail-actions">
         <a class="button" href="/users/{{ user.id }}/edit">Edit</a>
         <form method="post" action="/users/{{ user.id }}/delete" onsubmit="return confirm('Delete this user?');">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
             <button class="button danger" type="submit">Delete</button>
         </form>
     </section>

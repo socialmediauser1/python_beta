@@ -140,3 +140,8 @@ footer {
 .features ul {
     padding-left: 1.2rem;
 }
+
+.nav-user {
+    margin-left: 1rem;
+    opacity: 0.8;
+}

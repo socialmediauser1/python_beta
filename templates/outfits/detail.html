@@ -10,7 +10,7 @@
     </header>
     <dl>
         <dt>Designer</dt>
-        <dd><a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a></dd>
+        <dd>{% if current_user.is_admin %}<a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a>{% else %}{{ outfit.user.username }}{% endif %}</dd>
         <dt>Notes</dt>
         <dd>{{ outfit.notes or "n/a" }}</dd>
         <dt>Clothing Items</dt>
@@ -26,12 +26,15 @@
             {% endif %}
         </dd>
     </dl>
+    {% if can_manage %}
     <section class="detail-actions">
         <a class="button" href="/outfits/{{ outfit.id }}/edit">Edit</a>
         <form method="post" action="/outfits/{{ outfit.id }}/delete" onsubmit="return confirm('Delete this outfit?');">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
             <button class="button danger" type="submit">Delete</button>
         </form>
     </section>
+    {% endif %}
     <a href="/outfits">&larr; Back to outfits</a>
 </article>
 {% endblock %}

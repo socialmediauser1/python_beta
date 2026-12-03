@@ -4,7 +4,7 @@
 <section>
     <div class="section-heading">
         <h2>Outfits</h2>
-        <a class="button primary" href="/outfits/new">Create Outfit</a>
+        {% if current_user.can_design %}<a class="button primary" href="/outfits/new">Create Outfit</a>{% endif %}
     </div>
     {% if outfits %}
         <div class="grid">
@@ -16,7 +16,7 @@
                         <span class="chip">{{ outfit.occasion }}</span>
                     {% endif %}
                 </header>
-                <p><strong>Designer:</strong> <a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a></p>
+                <p><strong>Designer:</strong> {% if current_user.is_admin %}<a href="/users/{{ outfit.user_id }}">{{ outfit.user.username }}</a>{% else %}{{ outfit.user.username }}{% endif %}</p>
                 <p>{{ outfit.notes or "No notes yet." }}</p>
                 <dl>
                     <dt>Items</dt>
@@ -26,7 +26,7 @@
         {% endfor %}
         </div>
     {% else %}
-        <p>No outfits created yet. <a href="/outfits/new">Create the first one</a>.</p>
+        <p>No outfits created yet.{% if current_user.can_design %} <a href="/outfits/new">Create the first one</a>.{% endif %}</p>
     {% endif %}
 </section>
 {% endblock %}

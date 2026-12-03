@@ -1,169 +1,125 @@
-# Costume Constructor - Beta Version
+# Costume Constructor
 
-A FastAPI application for managing clothing items, users, and building outfits with full relationship support.
+An outfit builder: administrators keep a catalog of clothing, designers sign up and combine
+catalog items into outfits. Server-rendered FastAPI app with PostgreSQL (or SQLite for
+quick local runs).
 
-## Features (Beta Version)
+## Features
 
-- ✅ **Two fully implemented entities**: Clothing and Outfits (with Users for relationships)
-- ✅ **Complete CRUD operations** for all entities
-- ✅ **PostgreSQL database support** (SQLite for development)
-- ✅ **Jinja2 templates** with list, detail, and form views for all entities
-- ✅ **Server-side validation** and comprehensive error handling
-- ✅ **Relationship support**: Outfits linked to Users and Clothing items
-- ✅ **Global error handling** with user-friendly error pages
-- ✅ **User-friendly navigation** and styling
+| Area | Who | What |
+|---|---|---|
+| Catalog (`/clothes`) | everyone can browse; admins add, edit, delete | name, category (top, bottom, shoes, hats), colour, size, description, image URL |
+| Outfits (`/outfits`) | designers and admins | create outfits from catalog items; designers see and change only their own, admins see all and can reassign. Guests (a role an admin can set) can browse but not create |
+| Users (`/users`) | admins | add users, change username, role or password, delete (the last admin cannot be removed or demoted) |
+| Accounts | everyone | sign up (always as a designer), log in, log out |
 
-## Setup Instructions
+## Security model
 
-### 1. Install Dependencies
+- **Sessions:** a signed cookie (`cc_session`, Starlette `SessionMiddleware`) holding the user id and an
+  HMAC of the password hash and a per-user session version. Changing the password or logging out ends every
+  session of that account, copied cookies included. Any replica with the same `SECRET_KEY` accepts the cookie —
+  no server-side session store needed.
+- **CSRF:** every form carries a per-session token that is checked on every POST.
+- **Passwords:** bcrypt; 6 characters to 72 bytes, taken exactly as typed. Usernames are lowercase and unique.
+- **Rate limits** (counted in the database, so they hold across replicas, and counted *before* the password is
+  checked, so parallel guesses cannot exceed them): 5 login attempts per client address and username and 30 per
+  address in 5 minutes, 10 sign-ups per address per hour. Limits are per address, so nobody can lock another
+  person out of their account. Unknown usernames cost the same bcrypt time as wrong passwords. For a public
+  deployment add a limit at the load balancer or WAF as well.
+- **Authorization:** catalog and user management need the admin role; outfits are visible only to their owner and
+  admins.
+- **Admin bootstrap:** `ADMIN_USERNAME`/`ADMIN_PASSWORD` create the first admin on a database that has none. An
+  existing account is never promoted, and the name is reserved at sign-up.
+
+## Configuration
+
+All configuration comes from environment variables (see [.env.example](.env.example)). A local `.env` file is
+read for convenience but never overrides variables that are already set.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `APP_ENV` | `production` | production refuses to start without `DATABASE_URL` and a `SECRET_KEY` of 32+ characters; use `development` locally |
+| `DATABASE_URL` | SQLite file `costume.db` (development only) | `postgresql://user:pass@host:5432/db` (also `postgres://`) |
+| `SECRET_KEY` | random per process (development only) | signs sessions; **every replica must share it** |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | — | creates the first admin when the database has none (never promotes an existing account) |
+| `COOKIE_SECURE` | `true` in production | the session cookie is only sent over HTTPS, so **sign-in fails on a plain-HTTP site**; set `false` only for an HTTP-only demo |
+| `TRUSTED_PROXIES` | `127.0.0.1` | addresses whose `X-Forwarded-For`/`-Proto` are trusted, e.g. the load balancer's subnet range or `*` |
+| `SESSION_MAX_AGE` | `604800` (7 days) | seconds |
+| `RUN_MIGRATIONS` | `true` | run `alembic upgrade head` at startup |
+| `DB_STARTUP_TIMEOUT` | `30` | seconds to wait for the database before exiting with an error |
+| `LOG_LEVEL` | `INFO` | |
+
+## Run locally
+
+Needs Python 3.12+.
 
 ```bash
-pip install -r requirements.txt
-```
-
-### 2. Database Configuration
-
-Create a `.env` file in the project root:
-
-```env
-# For PostgreSQL (recommended):
-# Both formats work with psycopg3:
-DATABASE_URL=postgresql://username:password@localhost:5432/costume_constructor
-# or explicitly:
-DATABASE_URL=postgresql+psycopg://username:password@localhost:5432/costume_constructor
-
-# For SQLite (default, for development):
-DATABASE_URL=sqlite:///./test.db
-```
-
-If no `.env` file is provided, the application defaults to SQLite (`sqlite:///./test.db`).
-
-### 3. Run the Application
-
-```bash
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env                               # set ADMIN_PASSWORD (and SECRET_KEY)
 uvicorn app.main:app --reload
 ```
 
-The application will be available at `http://localhost:8000`
+Open http://localhost:8000 and log in with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
 
-### 4. Database Tables
+Behind a load balancer set `TRUSTED_PROXIES` to the balancer's address range: the app then takes the client
+address (used by the rate limits and logs) and the original scheme (used in redirects) from the
+`X-Forwarded-*` headers. The app does this itself, so it works however the server is started.
 
-Tables are automatically created on startup. The main entities are:
-- `clothes` - Clothing items catalog
-- `users` - User accounts (designers)
-- `outfits` - Outfit collections
-- `outfit_items` - Outfit-clothing relationships (many-to-many)
+## Health endpoints
 
-## Project Structure
+| Path | Meaning | Use for |
+|---|---|---|
+| `/healthz` (also `/health`) | the process answers; never touches the database | liveness probe |
+| `/readyz` | the database answers and has this release's schema; 503 otherwise | readiness probe / load balancer target health |
 
-```
-.
-├── app/
-│   ├── __init__.py
-│   ├── main.py           # FastAPI application with error handlers
-│   ├── database.py       # Database configuration
-│   ├── models.py         # SQLAlchemy models (Clothing, User, Outfit, OutfitItem)
-│   ├── schemas.py        # Pydantic schemas for validation
-│   ├── crud.py           # Database operations (CRUD for all entities)
-│   └── routers/
-│       ├── __init__.py
-│       ├── clothes.py    # Clothing routes
-│       ├── outfits.py    # Outfit routes
-│       └── users.py      # User routes
-├── templates/            # Jinja2 templates
-│   ├── base.html
-│   ├── home.html
-│   ├── clothes/
-│   │   ├── list.html
-│   │   ├── detail.html
-│   │   └── form.html
-│   ├── outfits/
-│   │   ├── list.html
-│   │   ├── detail.html
-│   │   └── form.html
-│   ├── users/
-│   │   ├── list.html
-│   │   ├── detail.html
-│   │   └── form.html
-│   └── errors/
-│       ├── 404.html
-│       └── error.html
-├── static/
-│   └── styles.css        # CSS styles
-└── requirements.txt      # Python dependencies
+Startup can take a while (waiting for the database, or for another replica's migration), and the port opens only
+after it finishes, so give Kubernetes a `startupProbe` on `/healthz` with a generous failure threshold.
+
+## Database and migrations
+
+The schema is managed by Alembic (`migrations/`). Each replica runs `alembic upgrade head` and the admin
+bootstrap at startup inside a PostgreSQL advisory lock, so replicas that start together take turns and only the
+first one changes anything. To run migrations as a separate step instead (for example a Kubernetes Job), set
+`RUN_MIGRATIONS=false` on the app (replicas then wait for the schema before starting) and run:
+
+```bash
+alembic upgrade head
+alembic revision --autogenerate -m "describe the change"   # after editing app/models.py
 ```
 
-## Usage
+If a database is unreachable at startup the process waits up to `DB_STARTUP_TIMEOUT` seconds, then exits with
+an error instead of serving traffic it cannot handle.
 
-### Clothing Management
-1. **Clothing Catalog** (`/clothes`) - List all clothing items
-2. **Add Garment** (`/clothes/new`) - Create a new clothing item
-3. **View Details** (`/clothes/{id}`) - View clothing item details
-4. **Edit Garment** (`/clothes/{id}/edit`) - Edit a clothing item
-5. **Delete Garment** (`/clothes/{id}/delete`) - Delete a clothing item (POST)
+Only new databases are supported: the 2025 beta created its tables without Alembic and is not upgraded in place.
 
-### Outfit Management
-1. **Outfits List** (`/outfits`) - List all outfits
-2. **Create Outfit** (`/outfits/new`) - Create a new outfit with clothing items
-3. **View Outfit** (`/outfits/{id}`) - View outfit details with linked items
-4. **Edit Outfit** (`/outfits/{id}/edit`) - Edit an outfit and its items
-5. **Delete Outfit** (`/outfits/{id}/delete`) - Delete an outfit (POST)
+## Tests
 
-### User Management
-1. **Users List** (`/users`) - List all users
-2. **Add User** (`/users/new`) - Create a new user account
-3. **View User** (`/users/{id}`) - View user details and their outfits
-4. **Edit User** (`/users/{id}/edit`) - Edit a user account
-5. **Delete User** (`/users/{id}/delete`) - Delete a user (POST)
+```bash
+pytest                                                          # SQLite
+TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/test pytest   # PostgreSQL (tables are emptied!)
+```
 
-## Validation
+The suite covers sessions and CSRF, password edge cases, authorization per role, data integrity (cascades,
+duplicates, unknown ids), health endpoints, configuration parsing and concurrent startup on PostgreSQL.
 
-### Clothing Validation
-- Name: 2-120 characters, required
-- Category: Required, must be one of: top, bottom, shoes, accessory, outerwear, hats
-- Color: Optional, max 50 characters
-- Size: Optional, max 40 characters
-- Description: Optional, max 600 characters
-- Image URL: Optional, must be a valid HTTP/HTTPS URL if provided
+## Project layout
 
-### Outfit Validation
-- Name: 2-120 characters, required
-- User ID: Required, must reference an existing user
-- Occasion: Optional, max 120 characters
-- Notes: Optional, max 600 characters
-- Clothing IDs: Optional list of clothing item IDs
-
-### User Validation
-- Full Name: 2-255 characters, required
-- Email: 3-255 characters, required, must be unique
-
-## Relationships
-
-The application supports the following relationships:
-- **User → Outfits**: One user can have many outfits (one-to-many)
-- **Outfit → Clothing**: One outfit can contain many clothing items (many-to-many via `outfit_items`)
-- **Clothing → Outfits**: One clothing item can be used in many outfits (many-to-many)
-
-## Error Handling
-
-The application includes comprehensive error handling:
-- **404 Not Found**: Custom error page for missing resources
-- **422 Validation Errors**: Form validation errors displayed inline
-- **500 Server Errors**: Graceful error handling with user-friendly messages
-- All errors are handled gracefully without server crashes
-
-## Database Relationships
-
-When you delete:
-- **A User**: All their outfits are automatically deleted (cascade)
-- **An Outfit**: All outfit-clothing relationships are automatically deleted (cascade)
-- **A Clothing Item**: All outfit-clothing relationships are automatically deleted (cascade)
-
-## Notes
-
-This is the beta version with full CRUD operations for multiple entities and relationship support. Future features may include:
-- User authentication and authorization
-- Image upload functionality
-- Advanced search and filtering
-- Outfit sharing and collaboration
-
+```
+app/
+  main.py          app, middleware, error pages, health endpoints
+  config.py        settings from environment variables
+  database.py      engine and sessions
+  startup.py       wait for the database, migrate (with a lock), seed the admin
+  models.py        SQLAlchemy models
+  schemas.py       pydantic validation
+  crud.py          database operations
+  auth.py          password hashing, login lockout, session helpers
+  dependencies.py  current user, admin and ownership checks
+  forms.py         form parsing, CSRF, validation messages
+  templating.py    Jinja2 setup
+  routers/         auth, clothes, outfits, users
+migrations/        Alembic
+templates/, static/
+tests/
+```

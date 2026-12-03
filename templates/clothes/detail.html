@@ -17,10 +17,11 @@
         <dt>Description</dt>
         <dd>{{ item.description or "n/a" }}</dd>
     </dl>
-    {% if request.state.is_admin %}
+    {% if current_user and current_user.is_admin %}
         <section class="detail-actions">
             <a class="button" href="/clothes/{{ item.id }}/edit">Edit</a>
             <form method="post" action="/clothes/{{ item.id }}/delete" onsubmit="return confirm('Delete this item?');">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
                 <button class="button danger" type="submit">Delete</button>
             </form>
         </section>

@@ -4,6 +4,7 @@
 <section class="form-card">
     <h2>{{ page_title }}</h2>
     <form method="post" action="{{ action }}">
+            <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
         <label>
             Username
             <input type="text" name="username" value="{{ form_values.get('username', '') }}" required>
@@ -11,9 +12,18 @@
         </label>
         <label>
             Password
-            <input type="password" name="password" required>
-            <small>Minimum 6 characters</small>
+            <input type="password" name="password" {% if not editing %}required{% endif %} autocomplete="new-password">
+            <small>{% if editing %}Leave empty to keep the current password. {% endif %}At least 6 characters.</small>
             {% if errors.get('password') %}<small class="error">{{ errors.get('password') }}</small>{% endif %}
+        </label>
+        <label>
+            Role
+            <select name="role">
+                {% for value, label in role_options %}
+                    <option value="{{ value }}" {% if form_values.get('role') == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            {% if errors.get('role') %}<small class="error">{{ errors.get('role') }}</small>{% endif %}
         </label>
         <div class="form-actions">
             <button class="button primary" type="submit">Save</button>

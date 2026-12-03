@@ -4,7 +4,7 @@
 <section>
     <div class="section-heading">
         <h2>Clothing Catalog</h2>
-        {% if request.state.is_admin %}
+        {% if current_user and current_user.is_admin %}
             <a class="button primary" href="/clothes/new">Add Item</a>
         {% endif %}
     </div>
