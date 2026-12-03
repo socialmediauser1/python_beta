@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs once at first boot of every app instance (rendered by Terraform).
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Instance id and AZ go into INSTANCE_NAME so every response (X-Served-By header and
+# the /status page) shows which backend served it.
+TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+meta() { curl -s -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/$1"; }
+INSTANCE_ID=$(meta instance-id)
+AZ=$(meta placement/availability-zone)
+
+install -m 600 /dev/null /etc/costume.env
+cat > /etc/costume.env <<EOF
+APP_ENV=production
+DB_HOST=${db_host}
+DB_NAME=${db_name}
+DB_USER=${db_user}
+DB_PASSWORD=${db_password}
+SECRET_KEY=${secret_key}
+ADMIN_USERNAME=${admin_username}
+ADMIN_PASSWORD=${admin_password}
+TRUSTED_PROXIES=${trusted_proxies}
+# The demo load balancer listens on plain HTTP; a Secure cookie would never come back.
+COOKIE_SECURE=false
+INSTANCE_NAME=$INSTANCE_ID/$AZ
+EOF
+
+docker run -d --name costume --restart unless-stopped \
+  --env-file /etc/costume.env \
+  -p 8000:8000 \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  ${image}

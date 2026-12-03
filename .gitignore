@@ -11,3 +11,14 @@ venv/
 *.db
 *.sqlite
 *.sqlite3
+
+# Terraform: state, plans and tfvars hold generated passwords and account details
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+tf.plan
+crash.log
+k8s/secret.yaml
