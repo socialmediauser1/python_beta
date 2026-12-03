@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+  .live { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+  .live h2 { margin-top: 0; }
+  .status-line { display: flex; align-items: center; gap: .6rem; font-size: 1.15rem; font-weight: 600; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #2e9d5b; box-shadow: 0 0 0 4px rgba(46,157,91,.18); }
+  .dot.bad { background: #d64545; box-shadow: 0 0 0 4px rgba(214,69,69,.2); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .sub { color: #6c6f80; font-size: .9rem; margin: .3rem 0 1rem; font-family: Consolas, monospace; }
+  .strip { display: grid; grid-template-columns: repeat(120, 1fr); gap: 2px; height: 46px; margin-bottom: 1rem; }
+  .strip i { border-radius: 2px; background: #e4e5ee; }
+  .legend { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: .35rem; }
+  .legend li { display: flex; align-items: center; gap: .55rem; font-family: Consolas, monospace; font-size: .9rem; }
+  .legend .sw { width: 14px; height: 14px; border-radius: 3px; }
+  .legend .n { margin-left: auto; font-weight: 600; }
+  .legend .age { width: 5.5rem; text-align: right; color: #6c6f80; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin-bottom: 1rem; }
+  .stats div { background: #f3f4fa; border-radius: 6px; padding: .6rem .8rem; }
+  .stats b { display: block; font-size: 1.4rem; }
+  .stats span { color: #6c6f80; font-size: .85rem; }
+  .controls button { margin-right: .5rem; }
+</style>
+
+<section class="live" aria-live="polite">
+  <h2>Live backend view</h2>
+  <div class="status-line"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
+  <div class="sub" id="statusSub">GET /healthz every 250 ms</div>
+  <div class="strip" id="strip"></div>
+  <ul class="legend" id="legend"></ul>
+  <div class="stats">
+    <div><b id="sOk">0</b><span>answered</span></div>
+    <div><b id="sFail">0</b><span>failed</span></div>
+    <div><b id="sGap">0.0s</b><span>longest gap</span></div>
+  </div>
+  <div class="controls">
+    <button class="button" id="pause" type="button">Pause</button>
+    <button class="button" id="reset" type="button">Reset</button>
+  </div>
+  <p class="sub">Each square is one request, coloured by the server that answered it (the <code>X-Served-By</code>
+    header); red means no answer. Stop a server and watch the others take over.</p>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const PALETTE = ["#3f51b5", "#e08a1e", "#2e9d5b", "#8e44ad", "#00838f", "#c2185b"];
+const N = 120, INTERVAL = 250;
+const strip = $("strip");
+for (let i = 0; i < N; i++) strip.append(document.createElement("i"));
+let history = [], backends = new Map(), ok = 0, fail = 0, lastOk = null, longestGap = 0, paused = false;
+
+function backend(name) {
+  if (!backends.has(name)) backends.set(name, { color: PALETTE[backends.size % PALETTE.length], n: 0, last: 0 });
+  return backends.get(name);
+}
+
+async function tick() {
+  if (paused) return;
+  const started = performance.now();
+  let entry;
+  try {
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 2000);
+    const r = await fetch(`/healthz?t=${Date.now()}`, { cache: "no-store", signal: ctl.signal });
+    clearTimeout(timer);
+    const who = r.headers.get("X-Served-By") || "?";
+    entry = r.ok ? { ok: true, who } : { ok: false, code: r.status };
+  } catch { entry = { ok: false, code: "no answer" }; }
+  const now = performance.now();
+  if (entry.ok) {
+    ok++;
+    if (lastOk !== null) longestGap = Math.max(longestGap, (now - lastOk) / 1000);
+    lastOk = now;
+    const b = backend(entry.who); b.n++; b.last = Date.now();
+  } else fail++;
+  entry.ms = Math.round(now - started);
+  history.push(entry); if (history.length > N) history.shift();
+  render(entry);
+}
+
+function render(latest) {
+  const cells = strip.children;
+  for (let i = 0; i < N; i++) {
+    const h = history[i - (N - history.length)];
+    cells[i].style.background = !h ? "#e4e5ee" : h.ok ? backend(h.who).color : "#d64545";
+  }
+  const sinceOk = lastOk === null ? Infinity : (performance.now() - lastOk) / 1000;
+  const down = !latest.ok;
+  $("dot").className = down ? "dot bad" : "dot";
+  const active = new Set(history.slice(-40).filter((h) => h.ok).map((h) => h.who));
+  $("statusText").textContent = down ? `No answer for ${sinceOk.toFixed(1)} s` :
+    `Serving · ${active.size} backend${active.size === 1 ? "" : "s"} answering`;
+  $("statusSub").textContent = down ? `last error: ${latest.code}` : `last answer ${latest.ms} ms from ${latest.who}`;
+  $("sOk").textContent = ok; $("sFail").textContent = fail; $("sGap").textContent = `${longestGap.toFixed(1)}s`;
+  $("legend").replaceChildren(...[...backends.entries()].map(([name, b]) => {
+    const age = (Date.now() - b.last) / 1000;
+    const li = document.createElement("li");
+    li.style.opacity = age > 5 ? 0.45 : 1;
+    const sw = document.createElement("span"); sw.className = "sw"; sw.style.background = b.color;
+    const label = document.createElement("span"); label.textContent = name;
+    const n = document.createElement("span"); n.className = "n"; n.textContent = b.n;
+    const ageEl = document.createElement("span"); ageEl.className = "age"; ageEl.textContent = age > 5 ? `${Math.round(age)}s ago` : "live";
+    li.append(sw, label, n, ageEl);
+    return li;
+  }));
+}
+
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+$("reset").onclick = () => { history = []; backends = new Map(); ok = fail = 0; lastOk = null; longestGap = 0; };
+async function loop() {
+  const started = performance.now();
+  await tick();
+  setTimeout(loop, Math.max(0, INTERVAL - (performance.now() - started)));
+}
+loop();
+</script>
+{% endblock %}

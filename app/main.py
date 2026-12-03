@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, status
@@ -20,6 +21,7 @@ from .templating import templates
 
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("costume")
+APP_VERSION = os.getenv("APP_VERSION", "dev")[:12]  # set by the image build to the git commit
 
 
 @asynccontextmanager
@@ -42,6 +44,29 @@ app.add_middleware(
     same_site="lax",
     https_only=settings.cookie_secure,
 )
+
+
+class ServedByMiddleware:
+    """Adds X-Served-By (instance id + AZ, or pod name) to every response, so failover is
+    visible from outside: the status page and tools/failover_probe.py colour answers by it."""
+
+    def __init__(self, app):
+        self.app = app
+        self.header = (b"x-served-by", settings.instance_name.encode())
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_with_header(message):
+            if message["type"] == "http.response.start":
+                message.setdefault("headers", []).append(self.header)
+            await send(message)
+
+        await self.app(scope, receive, send_with_header)
+
+
+app.add_middleware(ServedByMiddleware)
 # Added last = runs first: take the client address and scheme from X-Forwarded-* headers, but
 # only when they come from a trusted proxy (TRUSTED_PROXIES, e.g. the VPC range of the ALB).
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
@@ -99,12 +124,18 @@ def home(request: Request, user: models.User | None = Depends(get_optional_user)
     return templates.TemplateResponse(request, "home.html", {"page_title": "Home"})
 
 
+@app.get("/status", response_class=HTMLResponse)
+def status_page(request: Request, user: models.User | None = Depends(get_optional_user)):
+    """Public page that polls /healthz and shows which backend answers: the failover demo."""
+    return templates.TemplateResponse(request, "status.html", {"page_title": "Service status"})
+
+
 @app.get("/healthz", response_class=JSONResponse)
 @app.get("/health", response_class=JSONResponse, include_in_schema=False)
 async def healthz():
     """Liveness: the process answers. Async and database-free, so it still answers when every
     worker thread is stuck waiting for a slow database (and the pod is not killed for that)."""
-    return {"status": "ok"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 @app.get("/readyz", response_class=JSONResponse)
