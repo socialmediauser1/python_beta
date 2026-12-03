@@ -15,6 +15,7 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.13"
+  IMAGE: ghcr.io/${{ github.repository_owner }}/costume-constructor
 
 jobs:
   # Stage 1: cheap checks, seconds each. Nothing else runs if these fail.
@@ -35,9 +36,34 @@ jobs:
       - name: pip-audit (known vulnerabilities in pinned dependencies)
         run: pipx run pip-audit -r requirements.txt
 
+  # Also stage 1: infrastructure code is checked as strictly as application code.
+  iac:
+    runs-on: ubuntu-latest
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      - uses: actions/cache@v6
+        with:
+          path: .terraform-plugin-cache
+          key: terraform-${{ runner.os }}-${{ hashFiles('infra/aws/.terraform.lock.hcl') }}
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff infra
+      - name: terraform validate
+        working-directory: infra/aws
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Validate Kubernetes manifests against the API schemas
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          kubectl kustomize k8s | ./kubeconform -strict -summary -
+
   # Stage 2: the same suite on SQLite (local runs) and on PostgreSQL (what production uses).
   test:
-    needs: lint
+    needs: [lint, iac]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -75,3 +101,64 @@ jobs:
           name: test-report-${{ matrix.database }}
           path: reports/junit-${{ matrix.database }}.xml
           if-no-files-found: warn
+
+  # Stage 3: build the image only once lint and tests pass, smoke-test it against a real
+  # database, then publish it. Every green push gets an immutable sha-<commit> tag that can
+  # be deployed; only main moves `latest`. Pull requests build and test but never push.
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+      - name: Build (layers cached in the GitHub Actions cache)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image against PostgreSQL
+        run: |
+          tag=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          docker network create smoke
+          docker run -d --name db --network smoke -e POSTGRES_PASSWORD=smoke postgres:17-alpine
+          docker run -d --name app --network smoke -p 8000:8000 \
+            -e DATABASE_URL=postgresql://postgres:smoke@db:5432/postgres \
+            -e SECRET_KEY=smoke-test-secret-key-0123456789abcdef \
+            -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD=smoke-admin "$tag"
+          for i in $(seq 1 40); do
+            curl -fsS localhost:8000/readyz && ready=1 && break || ready=0
+            sleep 1
+          done
+          docker logs app
+          test "$ready" = 1
+          curl -fsS -o /dev/null localhost:8000/login
+          test "$(docker inspect -f '{{.Config.User}}' "$tag")" = "10001:10001"
+          docker image ls "${{ env.IMAGE }}"
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push to GHCR
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ steps.meta.outputs.tags }}" | while read -r tag; do docker push "$tag"; done
+          echo "### Pushed" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.meta.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"

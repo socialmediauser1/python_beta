@@ -1,0 +1,42 @@
+# Local copy of the production setup: `cp .env.example .env`, set the passwords, then
+# `docker compose up --build` and open http://localhost:8000 (or APP_PORT)
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: costume
+      POSTGRES_USER: costume
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No published port: only the app talks to the database (and 5432 is often taken on the host).
+
+  app:
+    build: .
+    image: costume-constructor:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DB_HOST: db
+      DB_NAME: costume
+      DB_USER: costume
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env (32+ characters)}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Plain http://localhost: a Secure cookie would never be sent back.
+      COOKIE_SECURE: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

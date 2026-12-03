@@ -256,7 +256,9 @@ def test_500_page_renders_for_signed_in_user_after_database_error(designer, monk
 
 
 def test_health_endpoints(client):
-    assert client.get("/healthz").json() == {"status": "ok"}
+    r = client.get("/healthz")
+    assert r.json()["status"] == "ok" and r.json()["version"]
+    assert r.headers["x-served-by"]  # which replica answered
     assert client.get("/health").status_code == 200
     r = client.get("/readyz")
     assert r.status_code == 200 and r.json()["database"] == "up" and r.json()["schema"] == "0001_initial"
@@ -541,3 +543,22 @@ def test_no_secrets_or_databases_anywhere_in_git_history():
     tracked = set(out.split())
     assert ".env" not in tracked
     assert not [f for f in tracked if f.endswith((".db", ".sqlite", ".sqlite3"))]
+
+
+def test_database_url_from_parts(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("DB_HOST", "postgres")
+    monkeypatch.setenv("DB_NAME", "costume")
+    monkeypatch.setenv("DB_USER", "costume")
+    monkeypatch.setenv("DB_PASSWORD", "p@ss/word:1")  # characters that need escaping
+    url = config.load_settings().database_url
+    assert url.drivername == "postgresql+psycopg" and url.host == "postgres" and url.port == 5432
+    assert url.password == "p@ss/word:1"
+    monkeypatch.delenv("DB_PASSWORD")
+    with pytest.raises(ConfigError, match="DB_PASSWORD"):
+        config.load_settings()
+
+
+def test_status_page_is_public(client):
+    r = client.get("/status")
+    assert r.status_code == 200 and "Live backend view" in r.text

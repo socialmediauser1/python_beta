@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and adjust.
+image = "ghcr.io/socialmediauser1/costume-constructor:latest"
+
+# Optional SSH access for debugging (your public IP, /32).
+# admin_cidrs  = ["203.0.113.7/32"]
+# ssh_key_name = "my-key"

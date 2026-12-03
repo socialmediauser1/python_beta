@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" font-family="Segoe UI, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#333;stroke-width:1.5}
+      .zone{fill:none;stroke:#888;stroke-width:1.2;stroke-dasharray:6 4}
+      .t{font-weight:600}
+      .s{font-size:12px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.5;fill:none;marker-end:url(#arr)}
+      .pull{stroke:#7a5ccf;stroke-width:1.3;fill:none;stroke-dasharray:5 4;marker-end:url(#arr)}
+    </style>
+  </defs>
+  <rect width="1280" height="780" fill="#fafafa"/>
+  <text x="640" y="30" text-anchor="middle" font-size="20" class="t">Costume Constructor — architecture</text>
+
+  <!-- CI band -->
+  <rect x="20" y="50" width="1240" height="120" rx="8" fill="#eef4ff" stroke="#4a6fb5"/>
+  <text x="34" y="72" class="t">GitHub: socialmediauser1/python_beta</text>
+  <rect x="40" y="88" width="140" height="60" class="box" rx="6"/><text x="110" y="113" text-anchor="middle" class="t">git push / PR</text><text x="110" y="132" text-anchor="middle" class="s">feature branches</text>
+  <rect x="215" y="88" width="240" height="60" class="box" rx="6"/><text x="335" y="111" text-anchor="middle" class="t">lint  |  iac</text><text x="335" y="130" text-anchor="middle" class="s">ruff · terraform validate · kubeconform</text>
+  <rect x="490" y="88" width="170" height="60" class="box" rx="6"/><text x="575" y="111" text-anchor="middle" class="t">test</text><text x="575" y="130" text-anchor="middle" class="s">pytest: SQLite + Postgres</text>
+  <rect x="695" y="88" width="205" height="60" class="box" rx="6"/><text x="797" y="111" text-anchor="middle" class="t">image</text><text x="797" y="130" text-anchor="middle" class="s">buildx (gha cache) + smoke test</text>
+  <rect x="960" y="88" width="270" height="60" class="box" rx="6" style="fill:#f3eefe"/><text x="1095" y="111" text-anchor="middle" class="t">GHCR</text><text x="1095" y="130" text-anchor="middle" class="s">…/costume-constructor:sha-…</text>
+  <path class="ln" d="M180,118 H213"/><path class="ln" d="M455,118 H488"/><path class="ln" d="M660,118 H693"/>
+  <path class="ln" d="M900,118 H958"/><text x="929" y="110" text-anchor="middle" class="s">on push</text>
+
+  <!-- AWS -->
+  <rect x="20" y="195" width="760" height="565" rx="8" fill="#fff8ee" stroke="#d98a1c"/>
+  <text x="34" y="218" class="t">AWS eu-central-1 — Terraform (infra/aws)   ·   VPC 10.20.0.0/16</text>
+
+  <rect x="300" y="235" width="180" height="44" class="box" rx="22"/><text x="390" y="262" text-anchor="middle" class="t">Users (browser)</text>
+  <rect x="250" y="305" width="280" height="62" class="box" rx="6"/><text x="390" y="329" text-anchor="middle" class="t">Application Load Balancer :80</text><text x="390" y="349" text-anchor="middle" class="s">health check GET /healthz every 5 s, 2 fails = out</text>
+  <path class="ln" d="M390,279 V303"/>
+
+  <rect x="40" y="395" width="350" height="345" class="zone"/><text x="52" y="414" class="t">AZ eu-central-1a · 10.20.1.0/24</text>
+  <rect x="410" y="395" width="350" height="345" class="zone"/><text x="422" y="414" class="t">AZ eu-central-1b · 10.20.2.0/24</text>
+
+  <rect x="60" y="430" width="680" height="150" rx="8" fill="none" stroke="#2f8f5b" stroke-width="1.5"/>
+  <text x="400" y="568" text-anchor="middle" class="t" style="fill:#2f8f5b">Auto Scaling group: min 2 / max 3, ELB health checks, rolling instance refresh</text>
+  <rect x="85" y="455" width="280" height="85" class="box" rx="6"/><text x="225" y="480" text-anchor="middle" class="t">EC2 t3.micro — app</text><text x="225" y="500" text-anchor="middle" class="s">docker: costume :8000 (uid 10001)</text><text x="225" y="520" text-anchor="middle" class="s">SG: 8000 from ALB only</text>
+  <rect x="435" y="455" width="280" height="85" class="box" rx="6"/><text x="575" y="480" text-anchor="middle" class="t">EC2 t3.micro — app</text><text x="575" y="500" text-anchor="middle" class="s">docker: costume :8000 (uid 10001)</text><text x="575" y="520" text-anchor="middle" class="s">SG: 8000 from ALB only</text>
+  <path class="ln" d="M330,367 L235,453"/><path class="ln" d="M450,367 L565,453"/>
+
+  <rect x="85" y="610" width="280" height="100" class="box" rx="6" style="fill:#fdecec"/><text x="225" y="635" text-anchor="middle" class="t">EC2 t3.micro — PostgreSQL 17</text><text x="225" y="655" text-anchor="middle" class="s">data on encrypted EBS volume</text><text x="225" y="675" text-anchor="middle" class="s">SG: 5432 from app SG only</text><text x="225" y="697" text-anchor="middle" class="s" style="fill:#b22;font-weight:600">single point of failure</text>
+  <path class="ln" d="M225,540 V608"/><path class="ln" d="M575,540 L367,640"/>
+
+  <!-- local k8s -->
+  <rect x="800" y="195" width="460" height="565" rx="8" fill="#eefaf3" stroke="#2f8f5b"/>
+  <text x="814" y="218" class="t">Local Kubernetes — minikube, 3 nodes (k8s/)</text>
+  <rect x="880" y="235" width="300" height="56" class="box" rx="6"/><text x="1030" y="258" text-anchor="middle" class="t">Service costume (NodePort 30081)</text><text x="1030" y="278" text-anchor="middle" class="s">routes only to Ready pods</text>
+  <text x="1030" y="312" text-anchor="middle" class="s">ConfigMap costume-config · Secret costume-secrets · PDB minAvailable 2</text>
+
+  <rect x="815" y="330" width="140" height="300" class="zone"/><text x="887" y="350" text-anchor="middle" class="t">costume</text><text x="887" y="366" text-anchor="middle" class="s">control plane</text>
+  <rect x="965" y="330" width="140" height="300" class="zone"/><text x="1035" y="350" text-anchor="middle" class="t">costume-m02</text><text x="1035" y="366" text-anchor="middle" class="s">worker</text>
+  <rect x="1115" y="330" width="135" height="300" class="zone"/><text x="1182" y="350" text-anchor="middle" class="t">costume-m03</text><text x="1182" y="366" text-anchor="middle" class="s">worker</text>
+
+  <rect x="832" y="385" width="111" height="70" class="box" rx="6"/><text x="887" y="412" text-anchor="middle" class="t">app pod</text><text x="887" y="432" text-anchor="middle" class="s">probes, limits</text>
+  <rect x="984" y="385" width="111" height="70" class="box" rx="6"/><text x="1040" y="412" text-anchor="middle" class="t">app pod</text><text x="1040" y="432" text-anchor="middle" class="s">probes, limits</text>
+  <rect x="1132" y="385" width="104" height="70" class="box" rx="6"/><text x="1184" y="412" text-anchor="middle" class="t">app pod</text><text x="1184" y="432" text-anchor="middle" class="s">probes, limits</text>
+  <path class="ln" d="M960,291 L890,383"/><path class="ln" d="M1030,291 L1040,383"/><path class="ln" d="M1100,291 L1180,383"/>
+
+  <rect x="832" y="500" width="111" height="110" class="box" rx="6" style="fill:#fdecec"/><text x="887" y="525" text-anchor="middle" class="t">postgres-0</text><text x="887" y="545" text-anchor="middle" class="s">StatefulSet</text><text x="887" y="563" text-anchor="middle" class="s">PVC 1Gi</text><text x="887" y="590" text-anchor="middle" class="s" style="fill:#b22;font-weight:600">SPOF</text>
+  <path class="ln" d="M887,455 V498"/><path class="ln" d="M1030,455 L945,520"/><path class="ln" d="M1170,455 L945,540"/>
+
+  <text x="1030" y="665" text-anchor="middle" class="s">HA drill: kubectl drain a worker → Service keeps</text>
+  <text x="1030" y="683" text-anchor="middle" class="s">answering from the pods on the other nodes</text>
+
+  <!-- image pulls -->
+  <path class="pull" d="M1010,148 C1010,175 740,175 715,453"/>
+  <path class="pull" d="M1180,148 C1250,190 1250,300 1210,383"/>
+  <text x="1090" y="185" class="s" style="fill:#7a5ccf">docker pull</text>
+</svg>

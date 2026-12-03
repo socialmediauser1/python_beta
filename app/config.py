@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,11 +68,35 @@ class Settings:
     run_migrations: bool
     db_startup_timeout: float
     trusted_proxies: str
+    instance_name: str
     log_level: str
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+
+def _database_url_from_parts() -> str | None:
+    """Build a PostgreSQL URL from DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD.
+
+    Lets Kubernetes keep host and name in a ConfigMap and only user and password in a
+    Secret. URL.create escapes special characters in the password.
+    """
+    host = os.getenv("DB_HOST", "").strip()
+    if not host:
+        return None
+    missing = [n for n in ("DB_NAME", "DB_USER", "DB_PASSWORD") if not os.getenv(n)]
+    if missing:
+        raise ConfigError(f"DB_HOST is set, so {', '.join(missing)} must be set too")
+    url = URL.create(
+        "postgresql+psycopg",
+        username=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        host=host,
+        port=int(os.getenv("DB_PORT", "5432")),
+        database=os.environ["DB_NAME"],
+    )
+    return url.render_as_string(hide_password=False)
 
 
 def _admin_from_env() -> tuple[str | None, str | None]:
@@ -93,10 +118,13 @@ def load_settings() -> Settings:
         raise ConfigError("APP_ENV must be development, production or test")
     production = app_env == "production"
 
-    raw_url = os.getenv("DATABASE_URL", "").strip()
+    raw_url = os.getenv("DATABASE_URL", "").strip() or _database_url_from_parts()
     if not raw_url:
         if production:
-            raise ConfigError("DATABASE_URL is required (set APP_ENV=development to use a local SQLite file)")
+            raise ConfigError(
+                "DATABASE_URL (or DB_HOST, DB_NAME, DB_USER, DB_PASSWORD) is required; "
+                "set APP_ENV=development to use a local SQLite file"
+            )
         raw_url = f"sqlite:///{(BASE_DIR / 'costume.db').as_posix()}"
 
     secret_key = os.getenv("SECRET_KEY", "").strip()
@@ -121,6 +149,8 @@ def load_settings() -> Settings:
         run_migrations=_bool("RUN_MIGRATIONS", True),
         db_startup_timeout=float(os.getenv("DB_STARTUP_TIMEOUT", "30")),
         trusted_proxies=os.getenv("TRUSTED_PROXIES", "127.0.0.1").strip(),
+        # Shown in the X-Served-By header: EC2 instance id + AZ, or the pod name.
+        instance_name=os.getenv("INSTANCE_NAME", "").strip() or socket.gethostname(),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
     )
 
