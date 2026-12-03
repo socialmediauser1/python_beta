@@ -1,0 +1,14 @@
+# Non-secret settings. Changing them needs `kubectl rollout restart`, not a new image.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: costume-config
+  namespace: costume
+data:
+  APP_ENV: production
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: costume
+  # The NodePort demo is plain HTTP; a Secure cookie would never be sent back.
+  COOKIE_SECURE: "false"
+  LOG_LEVEL: INFO

@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: costume
+  namespace: costume
+  labels:
+    app: costume
+spec:
+  # Three replicas over three nodes: losing any one node still leaves two serving.
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # never drop below 3 ready pods during a rollout
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: costume
+  template:
+    metadata:
+      labels:
+        app: costume
+    spec:
+      # One replica per node, enforced. nodeTaintsPolicy: Honor leaves a cordoned
+      # (draining) node out of the count, so evicted pods can still be placed.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: costume
+          # Count only pods of the same revision; otherwise the old ReplicaSet's pods,
+          # about to be deleted, push the new ones onto the same node during a rollout.
+          matchLabelKeys: ["pod-template-hash"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: app
+          # Pushed to GHCR by CI; roll a specific build with
+          # `kubectl -n costume set image deployment/costume app=ghcr.io/socialmediauser1/costume-constructor:sha-<commit>`.
+          image: ghcr.io/socialmediauser1/costume-constructor:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: costume-config
+            - secretRef:
+                name: costume-secrets
+          env:
+            # Shown in the X-Served-By header and on /status.
+            - name: INSTANCE_NAME
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+          # The port opens only after startup (wait for the database, take the migration
+          # lock, run migrations). Up to 90 s is allowed before liveness starts counting.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 3
+            failureThreshold: 30
+          # Liveness only asks "is the process alive?" - a database outage must not
+          # make Kubernetes restart every app pod.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Readiness includes the database and the schema version: no traffic to a pod
+          # that cannot serve a page.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          # Sized from `kubectl top` during the drills (see the README): requests cover
+          # normal use with headroom; limits stop a runaway pod (or a burst of bcrypt
+          # sign-ins) from starving the rest of its node.
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 320Mi }
+          # Keep serving for 5 s after the pod is marked for deletion: endpoint removal
+          # reaches every node's kube-proxy asynchronously, so without this pause a request
+          # can still be routed to a pod that is already shutting down.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # The root filesystem is read-only; Python and uvicorn may still need a scratch dir.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: costume
+  namespace: costume
+spec:
+  type: NodePort
+  selector:
+    app: costume
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30081
+---
+# Lets `kubectl drain` evict only one app pod at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: costume
+  namespace: costume
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: costume
